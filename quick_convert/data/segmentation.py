@@ -15,9 +15,18 @@ class SegmentationPolicy(Protocol):
 class FixedDurationSegmentation:
     """Partition source intervals into non-overlapping duration-limited segments."""
 
-    def __init__(self, duration: float, drop_remainder: bool = False, duration_cache: str | None = None):
+    def __init__(
+        self,
+        duration: float,
+        drop_remainder: bool = False,
+        duration_cache: str | None = None,
+        min_duration: float = 0.0,
+    ):
         if not math.isfinite(duration) or duration <= 0:
             raise ValueError("duration must be finite and positive.")
+        if not math.isfinite(min_duration) or not 0 <= min_duration <= duration:
+            raise ValueError("min_duration must be finite and between zero and duration.")
+        self.min_duration = min_duration
         self.duration = duration
         self.drop_remainder = drop_remainder
         self.duration_cache = duration_cache
@@ -30,9 +39,15 @@ class FixedDurationSegmentation:
         for row, length in zip(rows, lengths, strict=True):
             start = row.start or 0.0
             count = math.ceil(length / self.duration)
+            # Redistribute a short tail across the preceding segments. If the
+            # constraints cannot both hold, preserve audio and the upper bound.
+            redistribute = (
+                not self.drop_remainder and count > 1 and length - (count - 1) * self.duration < self.min_duration
+            )
+            step = length / count if redistribute else self.duration
             for index in range(count):
-                left = index * self.duration
-                right = min((index + 1) * self.duration, length)
+                left = index * step
+                right = min((index + 1) * step, length)
                 if right - left <= 1e-9:
                     continue
                 if self.drop_remainder and right - left < self.duration - 1e-9:
