@@ -64,3 +64,22 @@ def test_missing_alignment(tmp_path, monkeypatch):
     assert policy.violations[0]["violation"] == "missing_alignment"
     assert policy.violations[0]["duration"] == 2.0
     assert policy.violations[0]["violation_seconds"] is None
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        [WordAlignment("the", 3.8, 4.0)],
+        [WordAlignment("the", 0.0, 0.2)],
+        [WordAlignment("a", 0.0, 0.2), WordAlignment("the", 3.8, 4.0)],
+    ],
+)
+def test_flexible_gap_boundaries(words):
+    options = dict(target_duration=1.5, min_duration=0.75, max_duration=2.25, on_infeasible="error")
+    with pytest.raises(ValueError, match="No word-boundary partition"):
+        length = 4.0 if len(words) == 1 else 5.0
+        AlignmentAwareSegmentation({}, gap_step=None, **options).boundaries(length, words)
+    cuts = AlignmentAwareSegmentation({}, **options).boundaries(4.0, words)
+    assert cuts[0] == 0.0 and cuts[-1] == 4.0
+    assert all(0.75 <= b - a <= 2.25 for a, b in zip(cuts[:-1], cuts[1:], strict=True))
+    assert all(not word.start < cut < word.end for word in words for cut in cuts)
