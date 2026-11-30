@@ -51,3 +51,16 @@ def test_drop_maximizes_retention(tmp_path, monkeypatch):
     rows = policy.build([MetadataSample("original", tmp_path / "audio.wav")])
     assert [(row.start, row.end) for row in rows] == [(3.0, 5.0)]
     assert policy.violations[0]["duration"] == 3.0
+
+
+def test_missing_alignment(tmp_path, monkeypatch):
+    monkeypatch.setattr("quick_convert.data.alignment_segmentation.resolve_durations", lambda *a, **kw: [2.0])
+    rows = [MetadataSample("missing", tmp_path / "audio.wav")]
+    with pytest.raises(ValueError, match="Missing alignment for missing"):
+        AlignmentAwareSegmentation({}).build(rows)
+    policy = AlignmentAwareSegmentation({}, on_missing_alignment="drop")
+    assert policy.build(rows) == []
+    assert policy.discarded_utterances == 1
+    assert policy.violations[0]["violation"] == "missing_alignment"
+    assert policy.violations[0]["duration"] == 2.0
+    assert policy.violations[0]["violation_seconds"] is None
