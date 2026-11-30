@@ -61,6 +61,10 @@ dataset = BaseDataset(rows=manifest_rows)
 Passing none or more than one of `root`, `paths`, and `rows` raises a
 `ValueError`.
 
+## Segmentation
+
+Pass a segmentation policy as `segmentation` to construct logical intervals before loading or batching. See [Segmentation](segmentation.md) for policy configuration, resource restrictions and benchmark diagnostics.
+
 ## Resources and loading
 
 Resource providers attach arbitrary named `ResourceRef` objects to each sample.
