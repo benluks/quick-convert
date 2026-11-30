@@ -1,0 +1,13 @@
+_target_: quick_convert.data.alignment_segmentation.AlignmentAwareSegmentation
+target_duration: 3.0
+min_duration: 1.0
+max_duration: 4.5
+duration_cache: null
+alignment_provider:
+  _target_: quick_convert.data.alignments.ManifestAlignmentProvider
+  paths: ???
+  id_field: id
+  words_field: words
+  word_field: word
+  start_field: start
+  end_field: end
