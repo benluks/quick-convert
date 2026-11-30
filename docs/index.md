@@ -13,7 +13,7 @@ Start with the overview, choose a task guide, and use references for details.
 
 | Goal | Guide |
 | --- | --- |
-| Prepare data and features | [Data and resources](data/index.md), [precomputation](guides/precomputation.md), [fitting](guides/fitting.md) |
+| Prepare data and features | [Data and resources](data/index.md), [segmentation](data/segmentation.md), [precomputation](guides/precomputation.md), [fitting](guides/fitting.md) |
 | Train a system | [VQ-ASR quickstart](quickstart.md), [training runs](guides/training.md), [paired reconstruction](guides/paired-reconstruction.md) |
 | Load or export a model | [Inference](guides/inference.md) |
 | Convert speech | [Voice conversion](guides/voice-conversion.md), [reference conditioning](guides/reference-conditioning.md), [outputs and resuming](guides/conversion-outputs.md) |
