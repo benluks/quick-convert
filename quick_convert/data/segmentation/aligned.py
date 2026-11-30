@@ -17,7 +17,7 @@ class AlignmentAwareSegmentation:
         pause_weight: float = 0.1,
         duration_cache: str | None = None,
         on_infeasible: str = "relax",
-        on_missing_alignment: str = "error",
+        on_missing_alignment: str = "drop",
     ):
         if not all(math.isfinite(x) for x in (min_duration, target_duration, max_duration, pause_weight)):
             raise ValueError("Segmentation parameters must be finite.")
