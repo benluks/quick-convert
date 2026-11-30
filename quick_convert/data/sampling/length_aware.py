@@ -1,29 +1,6 @@
-"""Seeded source-subset selection through the native dataloader sampler."""
-
-from typing import Protocol
+"""Duration-aware batch sampling."""
 
 import torch
-
-
-def shuffled_sample_indices(size: int, max_samples: int | None, sample_seed: int = 0) -> list[int] | None:
-    """Shuffle indices before limiting; None preserves ordinary dataset order.
-
-    Uses a private RNG, without decoding samples or changing global RNG state.
-    For the same dataset order and seed, larger limits extend the same shuffled
-    prefix. Existing outputs still count toward the selected source subset.
-    """
-    if not isinstance(sample_seed, int) or isinstance(sample_seed, bool):
-        raise ValueError("sample_seed must be an integer.")
-    if max_samples is None:
-        if sample_seed != 0:
-            raise ValueError("sample_seed requires max_samples.")
-        return None
-    if not isinstance(max_samples, int) or isinstance(max_samples, bool) or max_samples < 1:
-        raise ValueError("max_samples must be a positive integer or None.")
-    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
-        raise ValueError("Dataset size must be a nonnegative integer.")
-    generator = torch.Generator().manual_seed(sample_seed)
-    return torch.randperm(size, generator=generator)[:max_samples].tolist()
 
 
 class LengthAwareBatchSampler(torch.utils.data.Sampler):
@@ -117,34 +94,6 @@ class LengthAwareBatchSampler(torch.utils.data.Sampler):
         return len(self._batches())
 
 
-def batching_statistics(lengths, batches):
-    """Measure padding and attention cost without loading any samples."""
-    valid = padded = attention = count = steps = 0
-    for batch in batches:
-        if not batch:
-            continue
-        values = [lengths[i] for i in batch]
-        valid += sum(values)
-        padded += len(values) * max(values)
-        attention += len(values) * max(values) ** 2
-        count += len(values)
-        steps += 1
-    return dict(
-        examples=count,
-        batches=steps,
-        valid_volume=valid,
-        padded_volume=padded,
-        attention_cost=attention,
-        padding_fraction=1 - valid / padded if padded else 0.0,
-    )
-
-
-class SamplingPolicy(Protocol):
-    """Construct an index batch sampler from dataset metadata."""
-
-    def build(self, dataset, *, batch_size: int, shuffle: bool, drop_last: bool) -> torch.utils.data.Sampler: ...
-
-
 class LengthAwareSampling:
     """Configure duration-based batching independently of the dataset loader."""
 
@@ -169,7 +118,7 @@ class LengthAwareSampling:
         )
 
     def build(self, dataset, *, batch_size: int, shuffle: bool, drop_last: bool) -> LengthAwareBatchSampler:
-        from .durations import resolve_durations
+        from ..durations import resolve_durations
 
         if dataset.max_length is not None:
             raise ValueError("Length-aware sampling requires variable-length collation.")
@@ -180,38 +129,3 @@ class LengthAwareSampling:
             drop_last=drop_last,
             **self.options,
         )
-
-
-class DistributedBatchSampler(torch.utils.data.Sampler):
-    """Shard a deterministic global batch schedule without splitting batches."""
-
-    def __init__(self, batch_sampler, *, rank: int, world_size: int, drop_remainder: bool = False):
-        if world_size < 1 or not 0 <= rank < world_size:
-            raise ValueError("Invalid distributed rank or world size.")
-        self.batch_sampler = batch_sampler
-        self.rank = rank
-        self.world_size = world_size
-        self.drop_remainder = drop_remainder
-
-    @property
-    def sampler(self):
-        return self
-
-    def set_epoch(self, epoch):
-        sampler = getattr(self.batch_sampler, "sampler", self.batch_sampler)
-        advance = getattr(sampler, "set_epoch", None)
-        if advance is not None:
-            advance(epoch)
-
-    def __len__(self):
-        count = len(self.batch_sampler)
-        if self.drop_remainder:
-            return count // self.world_size
-        return (count + self.world_size - 1) // self.world_size
-
-    def __iter__(self):
-        batches = list(self.batch_sampler)
-        total = len(self) * self.world_size
-        if batches and total > len(batches):
-            batches = (batches * ((total + len(batches) - 1) // len(batches)))[:total]
-        return iter(batches[self.rank : total : self.world_size])

@@ -1,15 +1,9 @@
-"""Dataset-independent segmentation of source audio intervals."""
+"""Fixed-duration segmentation."""
 
 import math
 from dataclasses import replace
-from typing import Protocol
 
-from .durations import resolve_durations
-from .types import MetadataSample
-
-
-class SegmentationPolicy(Protocol):
-    def build(self, rows: list[MetadataSample]) -> list[MetadataSample]: ...
+from ..types import MetadataSample
 
 
 class FixedDurationSegmentation:
@@ -34,6 +28,8 @@ class FixedDurationSegmentation:
     def build(self, rows: list[MetadataSample]) -> list[MetadataSample]:
         if any(list(row.resources) for row in rows):
             raise ValueError("Segmentation of existing resources requires explicit resource slicing.")
+        from . import resolve_durations
+
         lengths = resolve_durations(rows, cache_path=self.duration_cache)
         segments = []
         for row, length in zip(rows, lengths, strict=True):
