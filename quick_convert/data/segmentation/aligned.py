@@ -17,7 +17,9 @@ class AlignmentAwareSegmentation:
         pause_weight: float = 0.1,
         duration_cache: str | None = None,
         on_infeasible: str = "relax",
-        on_missing_alignment: str = "drop",
+        on_missing_alignment: str = "error",
+        gap_step: float | None = 0.1,
+        flexible_gap_min: float = 0.3,
     ):
         if not all(math.isfinite(x) for x in (min_duration, target_duration, max_duration, pause_weight)):
             raise ValueError("Segmentation parameters must be finite.")
@@ -35,6 +37,12 @@ class AlignmentAwareSegmentation:
         if on_missing_alignment not in ("error", "drop"):
             raise ValueError("Invalid on_missing_alignment policy.")
         self.on_missing_alignment = on_missing_alignment
+        if gap_step is not None and (not math.isfinite(gap_step) or gap_step <= 0):
+            raise ValueError("gap_step must be positive and finite or None.")
+        if not math.isfinite(flexible_gap_min) or flexible_gap_min < 0:
+            raise ValueError("flexible_gap_min must be nonnegative and finite.")
+        self.gap_step = gap_step
+        self.flexible_gap_min = flexible_gap_min
         self.violations = []
         self.discarded_utterances = 0
         self.relaxed_utterances = 0
@@ -43,16 +51,28 @@ class AlignmentAwareSegmentation:
         """Find the minimum-cost feasible partition using inter-word gaps."""
         cuts = [0.0]
         pauses = [0.0]
+        def add_gap(left, right, *, edge=False):
+            gap = right - left
+            if self.gap_step is not None and gap >= self.flexible_gap_min:
+                count = max(1, math.ceil(gap / self.gap_step))
+                candidates = [left + gap * i / count for i in range(count + 1)]
+                candidates.append((left + right) / 2)
+            elif not edge:
+                candidates = [(left + right) / 2]
+            else:
+                candidates = []
+            for cut in sorted(set(candidates)):
+                if cuts[-1] < cut < length:
+                    cuts.append(cut)
+                    pauses.append(max(0.0, gap))
+
         previous = 0.0
         for word in words:
             if word.start < previous - 1e-6 or word.end > length + 0.02:
                 raise ValueError("Alignment is overlapping, unordered or outside audio.")
-            if previous > 0:
-                cut = min(length, (previous + word.start) / 2)
-                if cuts[-1] < cut < length:
-                    cuts.append(cut)
-                    pauses.append(max(0.0, word.start - previous))
+            add_gap(previous, min(length, word.start), edge=previous == 0)
             previous = word.end
+        add_gap(previous, length, edge=True)
         cuts.append(length)
         pauses.append(0.0)
         parents = self._partition(cuts, pauses, relaxed=False)
