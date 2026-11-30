@@ -42,9 +42,7 @@ class FixedDurationSegmentation:
             # Redistribute a short tail across the preceding segments. If the
             # constraints cannot both hold, preserve audio and the upper bound.
             redistribute = (
-                not self.drop_remainder
-                and count > 1
-                and length - (count - 1) * self.duration < self.min_duration
+                not self.drop_remainder and count > 1 and length - (count - 1) * self.duration < self.min_duration
             )
             step = length / count if redistribute else self.duration
             for index in range(count):
