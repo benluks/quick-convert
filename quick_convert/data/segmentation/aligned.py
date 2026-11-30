@@ -71,7 +71,9 @@ class AlignmentAwareSegmentation:
                 if cuts[-1] < cut < length:
                     cuts.append(cut)
                     pauses.append(max(0.0, gap))
-                    intervals.append((left, right) if self.gap_step is not None and gap >= self.flexible_gap_min else (cut, cut))
+                    intervals.append(
+                        (left, right) if self.gap_step is not None and gap >= self.flexible_gap_min else (cut, cut)
+                    )
 
         previous = 0.0
         for word in words:
