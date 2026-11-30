@@ -42,9 +42,21 @@ class SegmentationBenchmarkPipeline:
             report = BatchingBenchmarkPipeline(
                 dataset, self.strategies, seeds=self.seeds, duration_cache=self.duration_cache
             ).run()
-            report["segment_duration_seconds"] = cost_percentiles(
-                resolve_durations(dataset.rows, cache_path=self.duration_cache)
-            )
+            lengths = sorted(resolve_durations(dataset.rows, cache_path=self.duration_cache))
+            report["segment_duration_seconds"] = cost_percentiles(lengths)
+            for percentile in (0, 1, 5, 10):
+                index = max(0, (len(lengths) * percentile + 99) // 100 - 1)
+                report["segment_duration_seconds"][f"p{percentile}"] = lengths[index]
+            if hasattr(policy, "relaxed_utterances"):
+                report["alignment_constraints"] = {
+                    "relaxed_utterances": policy.relaxed_utterances,
+                    "relaxed_fraction": policy.relaxed_utterances / len(self.dataset.rows),
+                    "below_minimum": sum(length < policy.min_duration - 1e-9 for length in lengths),
+                    "above_maximum": sum(length > policy.max_duration + 1e-9 for length in lengths),
+                    "largest_violation_seconds": max(
+                        policy.min_duration - lengths[0], lengths[-1] - policy.max_duration, 0.0
+                    ),
+                }
             baseline = reports.get("original", report)
             report["audio_retained_fraction"] = report["duration_seconds"] / baseline["duration_seconds"]
             report["intrinsic_attention_ratio"] = (
