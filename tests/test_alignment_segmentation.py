@@ -19,6 +19,12 @@ def test_alignment_segmentation(tmp_path, monkeypatch):
 
 
 def test_impossible_partition():
-    policy = AlignmentAwareSegmentation({})
+    policy = AlignmentAwareSegmentation({}, relax_constraints=False)
     with pytest.raises(ValueError, match="No word-boundary partition"):
         policy.boundaries(6, [WordAlignment("word", 0, 6)])
+
+
+def test_relaxed_partition():
+    policy = AlignmentAwareSegmentation({})
+    assert policy.boundaries(6.0, [WordAlignment("word", 0, 6)]) == [0.0, 6.0]
+    assert policy.relaxed_utterances == 1
