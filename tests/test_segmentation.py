@@ -28,3 +28,23 @@ def test_fixed_segmentation(tmp_path):
 def test_invalid_duration(duration):
     with pytest.raises(ValueError):
         FixedDurationSegmentation(duration)
+
+
+@pytest.mark.parametrize(
+    ("length", "expected"),
+    [(6.2, [6.2 / 3] * 3), (0.5, [0.5]), (7.5, [3, 3, 1.5]), (6, [3, 3])],
+)
+def test_minimum_duration(monkeypatch, tmp_path, length, expected):
+    monkeypatch.setattr("quick_convert.data.segmentation.resolve_durations", lambda *a, **kw: [length])
+    row = MetadataSample("original", tmp_path / "audio.wav", start=2.0)
+    segments = FixedDurationSegmentation(3, min_duration=1).build([row])
+    assert [s.end - s.start for s in segments] == pytest.approx(expected)
+    assert segments[0].start == 2.0
+    assert segments[-1].end == pytest.approx(2.0 + length)
+    assert [s.end for s in segments[:-1]] == pytest.approx([s.start for s in segments[1:]])
+
+
+@pytest.mark.parametrize("minimum", [-1, 4, float("nan"), float("inf")])
+def test_invalid_minimum_duration(minimum):
+    with pytest.raises(ValueError, match="min_duration"):
+        FixedDurationSegmentation(3, min_duration=minimum)
