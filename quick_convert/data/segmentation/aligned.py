@@ -17,6 +17,7 @@ class AlignmentAwareSegmentation:
         pause_weight: float = 0.1,
         duration_cache: str | None = None,
         on_infeasible: str = "relax",
+        on_missing_alignment: str = "error",
     ):
         if not all(math.isfinite(x) for x in (min_duration, target_duration, max_duration, pause_weight)):
             raise ValueError("Segmentation parameters must be finite.")
@@ -31,6 +32,9 @@ class AlignmentAwareSegmentation:
         if on_infeasible not in ("error", "relax", "drop"):
             raise ValueError("Invalid on_infeasible policy.")
         self.on_infeasible = on_infeasible
+        if on_missing_alignment not in ("error", "drop"):
+            raise ValueError("Invalid on_missing_alignment policy.")
+        self.on_missing_alignment = on_missing_alignment
         self.violations = []
         self.discarded_utterances = 0
         self.relaxed_utterances = 0
@@ -97,8 +101,27 @@ class AlignmentAwareSegmentation:
         for row, length in zip(rows, lengths, strict=True):
             try:
                 words = tuple(self.alignment_provider[row.utt_id])
+            except KeyError as exc:
+                if self.on_missing_alignment == "error":
+                    raise ValueError(f"Missing alignment for {row.utt_id}") from exc
+                self.violations.append(
+                    {
+                        "parent_utt_id": row.utt_id,
+                        "path": str(row.path),
+                        "start": 0.0,
+                        "end": float(length),
+                        "duration": float(length),
+                        "violation": "missing_alignment",
+                        "violation_seconds": None,
+                        "action": "dropped",
+                        "words": None,
+                    }
+                )
+                self.discarded_utterances += 1
+                continue
+            try:
                 cuts = self.boundaries(float(length), words)
-            except (KeyError, ValueError) as exc:
+            except ValueError as exc:
                 raise ValueError(f"Cannot segment {row.utt_id}: {exc}") from exc
             retained = 0
             for left, right in zip(cuts[:-1], cuts[1:], strict=True):
