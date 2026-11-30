@@ -11,9 +11,7 @@ from .batching import BatchingBenchmarkPipeline, cost_percentiles
 
 
 class SegmentationBenchmarkPipeline:
-    def __init__(
-        self, dataset, strategies, durations=(), seeds=(0,), duration_cache=None, output=None, policies=None
-    ):
+    def __init__(self, dataset, strategies, durations=(), seeds=(0,), duration_cache=None, output=None, policies=None):
         self.dataset = dataset
         self.strategies = strategies
         self.durations = durations
