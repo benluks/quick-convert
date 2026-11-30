@@ -4,4 +4,5 @@ import sys
 
 from .segmentation import aligned as _implementation
 
+
 sys.modules[__name__] = _implementation

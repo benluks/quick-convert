@@ -5,8 +5,8 @@ from pathlib import Path
 
 from quick_convert.data.resources.base import ResourceCollection, ResourceKind, ResourceRef
 
-from .base import BaseDataset
 from ..types import MetadataSample
+from .base import BaseDataset
 
 
 class ManifestDataset(BaseDataset):

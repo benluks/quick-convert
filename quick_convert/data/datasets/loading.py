@@ -9,8 +9,8 @@ from hydra.utils import instantiate
 
 from quick_convert.utils.config import compose_component
 
-from .base import BaseDataset
 from ..resources import BaseResourceProvider
+from .base import BaseDataset
 
 
 def load_dataset(

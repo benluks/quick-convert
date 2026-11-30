@@ -8,9 +8,9 @@ from typing import Any, Literal
 
 from torch.utils.data import DataLoader, Dataset
 
+from quick_convert.utils.audio import get_supported_formats
 from quick_convert.utils.paths import TemplateFormatter
 
-from quick_convert.utils.audio import get_supported_formats
 from ..resources import BaseResourceProvider, ResourceCollection, ResourceRef, load_resource
 from ..sampling import DistributedBatchSampler, SamplingPolicy
 from ..segmentation import SegmentationPolicy

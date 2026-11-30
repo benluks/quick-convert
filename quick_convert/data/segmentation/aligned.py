@@ -3,8 +3,8 @@
 import math
 from dataclasses import replace
 
-from .alignments import AlignmentProvider
 from ..durations import resolve_durations
+from .alignments import AlignmentProvider
 
 
 class AlignmentAwareSegmentation:
