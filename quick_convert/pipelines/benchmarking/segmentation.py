@@ -46,17 +46,45 @@ class SegmentationBenchmarkPipeline:
             report["segment_duration_seconds"] = cost_percentiles(lengths)
             for percentile in (0, 1, 5, 10):
                 index = max(0, (len(lengths) * percentile + 99) // 100 - 1)
-                report["segment_duration_seconds"][f"p{percentile}"] = lengths[index]
-            if hasattr(policy, "relaxed_utterances"):
-                report["alignment_constraints"] = {
+                if lengths:
+                    report["segment_duration_seconds"][f"p{percentile}"] = lengths[index]
+            if hasattr(policy, "violations"):
+                violations = policy.violations
+                original_seconds = reports["original"]["duration_seconds"]
+                stats = {
+                    "on_infeasible": policy.on_infeasible,
                     "relaxed_utterances": policy.relaxed_utterances,
                     "relaxed_fraction": policy.relaxed_utterances / len(self.dataset.rows),
-                    "below_minimum": sum(length < policy.min_duration - 1e-9 for length in lengths),
-                    "above_maximum": sum(length > policy.max_duration + 1e-9 for length in lengths),
-                    "largest_violation_seconds": max(
-                        policy.min_duration - lengths[0], lengths[-1] - policy.max_duration, 0.0
-                    ),
+                    "discarded_utterances": policy.discarded_utterances,
+                    "largest_violation_seconds": max((v["violation_seconds"] for v in violations), default=0.0),
+                    "violating_audio_seconds": sum(v["duration"] for v in violations),
+                    "discarded_audio_seconds": sum(v["duration"] for v in violations if v["action"] == "dropped"),
                 }
+                stats["retention_without_violations"] = 1 - stats["violating_audio_seconds"] / original_seconds
+                for kind in ("below_minimum", "above_maximum"):
+                    durations = sorted(v["duration"] for v in violations if v["violation"] == kind)
+                    stats[kind] = {
+                        "count": len(durations),
+                        "audio_seconds": sum(durations),
+                        "duration_seconds": (
+                            {
+                                **cost_percentiles(durations),
+                                "min": durations[0],
+                                "mean": sum(durations) / len(durations),
+                            }
+                            if durations
+                            else {}
+                        ),
+                    }
+                if policy.on_infeasible in ("relax", "drop"):
+                    output = Path(self.output or "outputs/benchmarks/segmentation/report.json")
+                    manifest = output.with_name(f"{output.stem}.{name}.violations.jsonl")
+                    manifest.parent.mkdir(parents=True, exist_ok=True)
+                    with manifest.open("w") as handle:
+                        for violation in violations:
+                            handle.write(json.dumps(violation) + "\n")
+                    stats["manifest"] = str(manifest)
+                report["alignment_constraints"] = stats
             baseline = reports.get("original", report)
             report["audio_retained_fraction"] = report["duration_seconds"] / baseline["duration_seconds"]
             report["intrinsic_attention_ratio"] = (
