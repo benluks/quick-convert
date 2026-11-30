@@ -20,6 +20,7 @@ class AlignmentAwareSegmentation:
         on_missing_alignment: str = "error",
         gap_step: float | None = 0.1,
         flexible_gap_min: float = 0.3,
+        gap_optimization: str = "continuous",
     ):
         if not all(math.isfinite(x) for x in (min_duration, target_duration, max_duration, pause_weight)):
             raise ValueError("Segmentation parameters must be finite.")
@@ -41,6 +42,9 @@ class AlignmentAwareSegmentation:
             raise ValueError("gap_step must be positive and finite or None.")
         if not math.isfinite(flexible_gap_min) or flexible_gap_min < 0:
             raise ValueError("flexible_gap_min must be nonnegative and finite.")
+        if gap_optimization not in ("grid", "continuous"):
+            raise ValueError("Invalid gap_optimization.")
+        self.gap_optimization = gap_optimization
         self.gap_step = gap_step
         self.flexible_gap_min = flexible_gap_min
         self.violations = []
@@ -51,6 +55,8 @@ class AlignmentAwareSegmentation:
         """Find the minimum-cost feasible partition using inter-word gaps."""
         cuts = [0.0]
         pauses = [0.0]
+        intervals = [(0.0, 0.0)]
+
         def add_gap(left, right, *, edge=False):
             gap = right - left
             if self.gap_step is not None and gap >= self.flexible_gap_min:
@@ -65,6 +71,7 @@ class AlignmentAwareSegmentation:
                 if cuts[-1] < cut < length:
                     cuts.append(cut)
                     pauses.append(max(0.0, gap))
+                    intervals.append((left, right) if self.gap_step is not None and gap >= self.flexible_gap_min else (cut, cut))
 
         previous = 0.0
         for word in words:
@@ -75,6 +82,7 @@ class AlignmentAwareSegmentation:
         add_gap(previous, length, edge=True)
         cuts.append(length)
         pauses.append(0.0)
+        intervals.append((length, length))
         parents = self._partition(cuts, pauses, relaxed=False)
         if parents[-1] == -1:
             if self.on_infeasible == "error":
@@ -82,11 +90,36 @@ class AlignmentAwareSegmentation:
             parents = self._partition(cuts, pauses, relaxed=True)
             self.relaxed_utterances += 1
         result = []
+        selected = []
         j = len(cuts) - 1
         while j >= 0:
             result.append(cuts[j])
+            selected.append(intervals[j])
             j = parents[j]
-        return result[::-1]
+        result.reverse()
+        if self.gap_step is not None and self.gap_optimization == "continuous":
+            if all(
+                self.min_duration - 1e-9 <= b - a <= self.max_duration + 1e-9
+                for a, b in zip(result[:-1], result[1:], strict=True)
+            ):
+                self._refine_boundaries(result, selected[::-1])
+        return result
+
+    def _refine_boundaries(self, cuts, intervals):
+        """Minimize squared duration error within the selected continuous gaps."""
+        for _ in range(200):
+            change = 0.0
+            for i in range(1, len(cuts) - 1):
+                left, right = intervals[i]
+                left = max(left, cuts[i - 1] + self.min_duration, cuts[i + 1] - self.max_duration)
+                right = min(right, cuts[i - 1] + self.max_duration, cuts[i + 1] - self.min_duration)
+                if left > right:
+                    continue
+                cut = min(right, max(left, (cuts[i - 1] + cuts[i + 1]) / 2))
+                change = max(change, abs(cut - cuts[i]))
+                cuts[i] = cut
+            if change < 1e-8:
+                break
 
     def _partition(self, cuts, pauses, *, relaxed):
         costs = [(0.0, 0.0)] + [(math.inf, math.inf)] * (len(cuts) - 1)
@@ -104,7 +137,8 @@ class AlignmentAwareSegmentation:
                 lost = costs[i][0] + (duration if dropping else 0.0)
                 cost = costs[i][1] + (duration / self.target_duration - 1) ** 2
                 cost += 100 * (violation / self.target_duration) ** 2
-                cost -= self.pause_weight * min(pauses[j], 1.0)
+                if self.gap_optimization == "grid":
+                    cost -= self.pause_weight * min(pauses[j], 1.0)
                 cost = (lost, cost)
                 if cost < costs[j]:
                     costs[j], parents[j] = cost, i
