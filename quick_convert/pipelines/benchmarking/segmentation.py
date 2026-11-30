@@ -4,36 +4,49 @@ import json
 from pathlib import Path
 
 from quick_convert.data.base_dataset import BaseDataset
+from quick_convert.data.durations import resolve_durations
 from quick_convert.data.segmentation import FixedDurationSegmentation
 
-from .batching import BatchingBenchmarkPipeline
+from .batching import BatchingBenchmarkPipeline, cost_percentiles
 
 
 class SegmentationBenchmarkPipeline:
-    def __init__(self, dataset, strategies, durations, seeds=(0,), duration_cache=None, output=None):
+    def __init__(
+        self, dataset, strategies, durations=(), seeds=(0,), duration_cache=None, output=None, policies=None
+    ):
         self.dataset = dataset
         self.strategies = strategies
         self.durations = durations
         self.seeds = seeds
         self.duration_cache = duration_cache
         self.output = output
+        self.policies = policies or {}
 
     def run(self):
         reports = {}
-        for duration in [None, *self.durations]:
-            name = "original" if duration is None else f"{duration:g}s"
+        policies = {"original": None}
+        for duration in self.durations:
+            policies[f"{duration:g}s"] = FixedDurationSegmentation(duration, duration_cache=self.duration_cache)
+        for name, policy in self.policies.items():
+            if name in policies:
+                raise ValueError(f"Duplicate segmentation strategy: {name}")
+            policies[name] = policy
+        for name, policy in policies.items():
             print(f"\nSegmentation: {name}")
             dataset = self.dataset
-            if duration is not None:
+            if policy is not None:
                 if dataset.resource_providers or dataset.max_length is not None:
                     raise ValueError("Segmentation benchmark requires variable-length audio without providers.")
                 dataset = BaseDataset(
                     rows=dataset.rows,
-                    segmentation=FixedDurationSegmentation(duration, duration_cache=self.duration_cache),
+                    segmentation=policy,
                 )
             report = BatchingBenchmarkPipeline(
                 dataset, self.strategies, seeds=self.seeds, duration_cache=self.duration_cache
             ).run()
+            report["segment_duration_seconds"] = cost_percentiles(
+                resolve_durations(dataset.rows, cache_path=self.duration_cache)
+            )
             baseline = reports.get("original", report)
             report["audio_retained_fraction"] = report["duration_seconds"] / baseline["duration_seconds"]
             report["intrinsic_attention_ratio"] = (
