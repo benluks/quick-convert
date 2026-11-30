@@ -53,15 +53,19 @@ class SegmentationBenchmarkPipeline:
                 original_seconds = reports["original"]["duration_seconds"]
                 stats = {
                     "on_infeasible": policy.on_infeasible,
+                    "on_missing_alignment": policy.on_missing_alignment,
                     "relaxed_utterances": policy.relaxed_utterances,
                     "relaxed_fraction": policy.relaxed_utterances / len(self.dataset.rows),
                     "discarded_utterances": policy.discarded_utterances,
-                    "largest_violation_seconds": max((v["violation_seconds"] for v in violations), default=0.0),
+                    "largest_violation_seconds": max(
+                        (v["violation_seconds"] for v in violations if v["violation_seconds"] is not None),
+                        default=0.0,
+                    ),
                     "violating_audio_seconds": sum(v["duration"] for v in violations),
                     "discarded_audio_seconds": sum(v["duration"] for v in violations if v["action"] == "dropped"),
                 }
                 stats["retention_without_violations"] = 1 - stats["violating_audio_seconds"] / original_seconds
-                for kind in ("below_minimum", "above_maximum"):
+                for kind in ("below_minimum", "above_maximum", "missing_alignment"):
                     durations = sorted(v["duration"] for v in violations if v["violation"] == kind)
                     stats[kind] = {
                         "count": len(durations),
@@ -76,7 +80,7 @@ class SegmentationBenchmarkPipeline:
                             else {}
                         ),
                     }
-                if policy.on_infeasible in ("relax", "drop"):
+                if policy.on_infeasible in ("relax", "drop") or policy.on_missing_alignment == "drop":
                     output = Path(self.output or "outputs/benchmarks/segmentation/report.json")
                     manifest = output.with_name(f"{output.stem}.{name}.violations.jsonl")
                     manifest.parent.mkdir(parents=True, exist_ok=True)
