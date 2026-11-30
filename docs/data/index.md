@@ -10,6 +10,8 @@ Hydra configs are installed under `quick_convert/configs/dataset/` and `quick_co
 
 For constructor, discovery, and sample options, see the [BaseDataset reference](base_dataset.md).
 
+For logical audio intervals, fixed and word-aligned policies, and metadata-only comparisons, see [Segmentation](segmentation.md). For measured training speed, see [Training throughput](training_throughput.md).
+
 ## Manifests
 
 Build and split the LibriSpeech manifest within each speaker:
