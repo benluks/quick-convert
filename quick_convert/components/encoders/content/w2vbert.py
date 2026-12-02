@@ -67,7 +67,7 @@ class W2VBertContentEncoder(ContentEncoder):
         max_length: int | None = None,
         *,
         revision: str | None = None,
-        cuda_filterbank: bool = False,
+        cuda_filterbank: bool = True,
         model_fp32: bool = False,
     ) -> None:
         super().__init__(device=device)

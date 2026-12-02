@@ -197,9 +197,10 @@ W2V-BERT reconstruction runs set dataset `target_sr` from the content encoder's
 resolves to `2`; noninteger, nonpositive and nonfinite rates are rejected.
 For other mel clocks, update the system wiring to the actual vocoder contract.
 
-To try the experimental W2V-BERT CUDA filterbank, set
-`+system.online_encoders.content.cuda_filterbank=true`. The encoder uses the
-Transformers processor for CPU inputs and unsupported processor settings.
+W2V-BERT batches filterbank preprocessing by default for supported CUDA input.
+The encoder uses the Transformers processor for CPU inputs and unsupported
+processor settings. Set `+system.online_encoders.content.cuda_filterbank=false`
+to use the Transformers processor on CUDA.
 `+system.online_encoders.content.model_fp32=true` disables autocast for the
 W2V-BERT forward in mixed-precision runs with FP32 model weights.
 
