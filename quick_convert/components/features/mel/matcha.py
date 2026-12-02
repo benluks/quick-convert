@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 
 import torch
-import torch.nn.functional as F
 import torchaudio
 
 
@@ -35,7 +34,7 @@ class MelSpectrogramConfig:
         return torch.div(lengths + 2 * pad - self.n_fft, self.hop_size, rounding_mode="floor") + 1
 
     def extract(self, waveforms: torch.Tensor, lengths: torch.Tensor, sample_rate: int):
-        """Resample and extract each valid waveform before padding mel frames."""
+        """Extract batched mels and return valid frame lengths."""
         if sample_rate <= 0:
             raise ValueError("Input sample rate must be positive.")
         if waveforms.ndim != 2 or lengths.shape != (waveforms.shape[0],):
@@ -56,28 +55,36 @@ class MelSpectrogramConfig:
             .to(waveforms.device)
             .transpose(0, 1)
         )
-        mels = []
+        input_lengths = lengths.to(device=waveforms.device, dtype=torch.long)
+        waveforms = waveforms[:, : int(input_lengths.max())].float()
+        if sample_rate != self.sample_rate:
+            time = torch.arange(waveforms.shape[-1], device=waveforms.device)
+            waveforms = waveforms.masked_fill(time >= input_lengths[:, None], 0)
+            waveforms = torchaudio.functional.resample(waveforms, sample_rate, self.sample_rate)
+            input_lengths = (input_lengths * self.sample_rate + sample_rate - 1) // sample_rate
+
         pad = (self.n_fft - self.hop_size) // 2
-        for waveform, length in zip(waveforms, lengths, strict=True):
-            waveform = waveform[: int(length)].float()
-            if sample_rate != self.sample_rate:
-                waveform = torchaudio.functional.resample(waveform, sample_rate, self.sample_rate)
-            if waveform.numel() <= pad or waveform.numel() + 2 * pad < self.n_fft:
-                raise ValueError("Waveform is too short for the configured reflect-padded mel extraction.")
-            waveform = F.pad(waveform[None, None], (pad, pad), mode="reflect").flatten()
-            spectrum = torch.stft(
-                waveform,
-                self.n_fft,
-                self.hop_size,
-                self.win_size,
-                window,
-                center=False,
-                normalized=False,
-                onesided=True,
-                return_complex=True,
-            )
-            magnitude = (spectrum.real.square() + spectrum.imag.square() + 1e-9).sqrt()
-            mels.append((basis @ magnitude).clamp_min(1e-5).log())
-        mel_lengths = torch.tensor([mel.shape[-1] for mel in mels], device=lengths.device)
-        max_length = int(mel_lengths.max())
-        return torch.stack([F.pad(mel, (0, max_length - mel.shape[-1])) for mel in mels]), mel_lengths
+        mel_lengths = self.output_lengths(input_lengths)
+        if torch.any((input_lengths <= pad) | (mel_lengths <= 0)):
+            raise ValueError("Waveform is too short for the configured reflect-padded mel extraction.")
+
+        # Reflect around each valid endpoint before taking the batched STFT.
+        time = torch.arange(-pad, waveforms.shape[-1] + pad, device=waveforms.device)
+        endpoints = input_lengths[:, None]
+        indices = torch.where(time < endpoints, time.abs(), 2 * (endpoints - 1) - time)
+        padded = waveforms.gather(1, indices.clamp_min(0))
+        spectrum = torch.stft(
+            padded,
+            self.n_fft,
+            self.hop_size,
+            self.win_size,
+            window,
+            center=False,
+            normalized=False,
+            onesided=True,
+            return_complex=True,
+        )
+        magnitude = (spectrum.real.square() + spectrum.imag.square() + 1e-9).sqrt()
+        mels = (basis @ magnitude).clamp_min(1e-5).log()
+        frames = torch.arange(mels.shape[-1], device=mels.device)
+        return mels.masked_fill(frames >= mel_lengths[:, None, None], 0), mel_lengths.to(lengths.device)
