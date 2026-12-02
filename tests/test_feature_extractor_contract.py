@@ -104,6 +104,28 @@ def test_fixed_rate_encoders_expose_timebase_without_loading_models():
     assert w2vbert.frame_hz == 50.0
 
 
+@pytest.mark.parametrize("valid_lengths", [[12800, 12800], [12800, 7201]])
+def test_batched_w2vbert_filterbank_matches_transformers(valid_lengths):
+    transformers = pytest.importorskip("transformers")
+    from quick_convert.components.encoders.content.w2vbert import _cuda_filterbank
+
+    processor = transformers.SeamlessM4TFeatureExtractor(padding_value=1)
+    generator = torch.Generator().manual_seed(32)
+    waveforms = torch.randn(2, max(valid_lengths) + 381, generator=generator)
+    reference = processor(
+        [waveform[:length] for waveform, length in zip(waveforms, valid_lengths, strict=True)],
+        sampling_rate=16000,
+        return_tensors="pt",
+        padding=True,
+        return_attention_mask=True,
+    )
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    actual, mask = _cuda_filterbank(waveforms.to(device), torch.tensor(valid_lengths, device=device), processor)
+
+    torch.testing.assert_close(mask.cpu().long(), reference.attention_mask.long(), rtol=0, atol=0)
+    torch.testing.assert_close(actual.cpu(), reference.input_features, rtol=0, atol=1e-4)
+
+
 def test_wavlm_derives_timebase_from_the_loaded_frontend():
     encoder = WavLMContentEncoder.__new__(WavLMContentEncoder)
     encoder._sample_rate = 16_000

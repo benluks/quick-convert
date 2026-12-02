@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from os import PathLike
 from pathlib import Path
 
@@ -8,6 +9,45 @@ import torchaudio
 
 from quick_convert.components.encoders.content.base import ContentEncoder, ContentFeatures
 from quick_convert.data.types import AudioBatch
+
+
+def _cuda_filterbank(waveforms, lengths, processor):
+    device = waveforms.device
+    dtype = torch.float64
+    chunk_size = 16
+    window = torch.as_tensor(processor.window, device=device, dtype=dtype)
+    filters = torch.as_tensor(processor.mel_filters, device=device, dtype=dtype)
+    frame_lengths = (lengths - 400) // 160 + 1
+    frames_padded = (int(frame_lengths.max()) + 1) // 2 * 2
+    chunks = []
+    masks = []
+    for wave, valid in zip(waveforms.split(chunk_size), frame_lengths.split(chunk_size), strict=True):
+        frames = wave.unfold(-1, 400, 160).to(dtype, copy=True)
+        frames *= 32768
+        frames -= frames.mean(dim=-1, keepdim=True)
+        first = frames[..., :1] * (1 - 0.97)
+        frames = torch.cat((first, frames[..., 1:] - 0.97 * frames[..., :-1]), dim=-1)
+        frames *= window
+        spectrum = torch.fft.rfft(frames, n=512).to(torch.complex64)
+        power = spectrum.real.to(dtype).square() + spectrum.imag.to(dtype).square()
+        mels = (power @ filters).clamp_min(torch.finfo(torch.float32).eps).log().float()
+        mask = torch.arange(mels.shape[1], device=device) < valid[:, None]
+        masked = mels.masked_fill(~mask[..., None], 0)
+        mean = masked.sum(1, keepdim=True) / valid[:, None, None]
+        centered = (mels - mean).masked_fill(~mask[..., None], 0)
+        variance = centered.square().sum(1, keepdim=True) / (valid - 1)[:, None, None]
+        normalized = centered * (variance + 1e-7).rsqrt()
+        normalized = normalized.masked_fill(~mask[..., None], processor.padding_value)
+        normalized = normalized[:, :frames_padded]
+        mask = mask[:, :frames_padded]
+        if normalized.shape[1] < frames_padded:
+            normalized = torch.nn.functional.pad(
+                normalized, (0, 0, 0, frames_padded - normalized.shape[1]), value=processor.padding_value
+            )
+            mask = torch.nn.functional.pad(mask, (0, frames_padded - mask.shape[1]))
+        chunks.append(normalized.reshape(wave.shape[0], frames_padded // 2, -1))
+        masks.append(mask[:, 1::2])
+    return torch.cat(chunks), torch.cat(masks).int()
 
 
 class W2VBertContentEncoder(ContentEncoder):
@@ -27,6 +67,8 @@ class W2VBertContentEncoder(ContentEncoder):
         max_length: int | None = None,
         *,
         revision: str | None = None,
+        cuda_filterbank: bool = False,
+        model_fp32: bool = False,
     ) -> None:
         super().__init__(device=device)
         self.model_name = model_name
@@ -34,6 +76,8 @@ class W2VBertContentEncoder(ContentEncoder):
         self.local_files_only = local_files_only
         self.downsample_factor = downsample_factor
         self.max_length = max_length
+        self.cuda_filterbank = cuda_filterbank
+        self.model_fp32 = model_fp32
 
         if downsample_factor > 1:
             assert self.layer is None, (
@@ -117,8 +161,7 @@ class W2VBertContentEncoder(ContentEncoder):
             wavs:
                 Tensor of shape (batch, time).
             lengths:
-                Optional relative lengths in [0, 1], shape (batch,).
-                Currently used only to estimate output lengths.
+                Optional valid waveform lengths in samples, shape (batch,).
             sample_rate:
                 Input waveform sample rate. If None, self.sample_rate is assumed.
 
@@ -153,21 +196,40 @@ class W2VBertContentEncoder(ContentEncoder):
                 f"maximum length is {padded_length}, got {int(lengths.max())}."
             )
 
-        waveforms_list = [waveforms[i, : int(lengths[i])].cpu() for i in range(batch_size)]
+        if self.cuda_filterbank and waveforms.is_cuda:
+            from transformers import SeamlessM4TFeatureExtractor
 
-        features = self.processor(
-            waveforms_list,
-            sampling_rate=input_sample_rate,
-            return_tensors="pt",
-            padding=True,
-            return_attention_mask=True,
-        ).to(self.device)
+            supported = (
+                type(self.processor) is SeamlessM4TFeatureExtractor
+                and self.processor.stride == 2
+                and self.processor.padding_side == "right"
+                and bool(torch.all(lengths >= 560))
+            )
+        else:
+            supported = False
+        if supported:
+            input_features, attention_mask = _cuda_filterbank(waveforms, lengths.to(waveforms.device), self.processor)
+            features = {
+                "input_features": input_features.to(self.device),
+                "attention_mask": attention_mask.to(self.device),
+            }
+        else:
+            waveforms_list = [waveforms[i, : int(lengths[i])].cpu() for i in range(batch_size)]
+            features = self.processor(
+                waveforms_list,
+                sampling_rate=input_sample_rate,
+                return_tensors="pt",
+                padding=True,
+                return_attention_mask=True,
+            ).to(self.device)
 
-        outputs = self.model(
-            **features,
-            output_hidden_states=True,
-            return_dict=True,
-        )
+        precision = torch.autocast(self.device.type, enabled=False) if self.model_fp32 else nullcontext()
+        with precision:
+            outputs = self.model(
+                **features,
+                output_hidden_states=True,
+                return_dict=True,
+            )
 
         hidden_states = outputs.hidden_states
 
@@ -178,12 +240,13 @@ class W2VBertContentEncoder(ContentEncoder):
         # The W2V-BERT processor produces feature-frame inputs and an attention
         # mask on the same time axis consumed by the model. These are exact
         # runtime lengths, rather than an estimate from waveform samples.
-        if features.attention_mask.shape != selected.shape[:2]:
+        attention_mask = features["attention_mask"]
+        if attention_mask.shape != selected.shape[:2]:
             raise RuntimeError(
                 "W2V-BERT processor and model returned different temporal shapes: "
-                f"mask {tuple(features.attention_mask.shape)}, model {tuple(selected.shape[:2])}."
+                f"mask {tuple(attention_mask.shape)}, model {tuple(selected.shape[:2])}."
             )
-        output_lengths = features.attention_mask.sum(1).to(dtype=torch.long, device=selected.device)
+        output_lengths = attention_mask.sum(1).to(dtype=torch.long, device=selected.device)
 
         # pad to some fixed length
         effective_max_length = max_length or self.max_length
