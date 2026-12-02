@@ -51,7 +51,8 @@ def test_shorter_sample_is_independent_of_batch_padding():
     batch = torch.stack([tone(16000), torch.nn.functional.pad(short, (0, 8000))])
     batched, lengths = SPEC.extract(batch, torch.tensor([16000, 8000]), 16000)
     single, single_lengths = SPEC.extract(short[None], torch.tensor([8000]), 16000)
-    torch.testing.assert_close(batched[1, :, : lengths[1]], single[0])
+    # Batched and single FFT roundoff is amplified by log near the mel floor.
+    torch.testing.assert_close(batched[1, :, : lengths[1]], single[0], rtol=0, atol=2e-3)
     assert single_lengths.tolist() == [25]
 
 
