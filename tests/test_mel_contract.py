@@ -51,8 +51,56 @@ def test_shorter_sample_is_independent_of_batch_padding():
     batch = torch.stack([tone(16000), torch.nn.functional.pad(short, (0, 8000))])
     batched, lengths = SPEC.extract(batch, torch.tensor([16000, 8000]), 16000)
     single, single_lengths = SPEC.extract(short[None], torch.tensor([8000]), 16000)
-    torch.testing.assert_close(batched[1, :, : lengths[1]], single[0])
+    # Batched and single FFT roundoff is amplified by log near the mel floor.
+    torch.testing.assert_close(batched[1, :, : lengths[1]], single[0], rtol=0, atol=2e-3)
     assert single_lengths.tolist() == [25]
+
+
+@pytest.mark.parametrize("sample_rate", [16000, 24000, 44100])
+@pytest.mark.parametrize("valid_lengths", [(8001, 8001, 8001), (8001, 11999, 4811)])
+def test_batched_mels_match_per_waveform_reference(sample_rate, valid_lengths):
+    generator = torch.Generator().manual_seed(17)
+    batch = torch.randn(3, max(valid_lengths) + 32, generator=generator)
+    lengths = torch.tensor(valid_lengths)
+    original = batch.clone()
+    actual, actual_lengths = SPEC.extract(batch, lengths, sample_rate)
+
+    window = torch.hann_window(SPEC.win_size)
+    basis = torchaudio.functional.melscale_fbanks(
+        SPEC.n_fft // 2 + 1,
+        SPEC.fmin,
+        SPEC.sample_rate / 2,
+        SPEC.num_mels,
+        SPEC.sample_rate,
+        norm="slaney",
+        mel_scale="slaney",
+    ).T
+    pad = (SPEC.n_fft - SPEC.hop_size) // 2
+    reference = []
+    for waveform, length in zip(batch, valid_lengths, strict=True):
+        waveform = waveform[:length]
+        if sample_rate != SPEC.sample_rate:
+            waveform = torchaudio.functional.resample(waveform, sample_rate, SPEC.sample_rate)
+        padded = torch.nn.functional.pad(waveform[None, None], (pad, pad), mode="reflect").flatten()
+        spectrum = torch.stft(
+            padded,
+            SPEC.n_fft,
+            SPEC.hop_size,
+            SPEC.win_size,
+            window,
+            center=False,
+            return_complex=True,
+        )
+        magnitude = (spectrum.real.square() + spectrum.imag.square() + 1e-9).sqrt()
+        reference.append((basis @ magnitude).clamp_min(1e-5).log())
+
+    expected_lengths = torch.tensor([mel.shape[-1] for mel in reference])
+    expected = torch.stack(
+        [torch.nn.functional.pad(mel, (0, int(expected_lengths.max()) - mel.shape[-1])) for mel in reference]
+    )
+    torch.testing.assert_close(actual_lengths, expected_lengths, rtol=0, atol=0)
+    torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-5)
+    torch.testing.assert_close(batch, original, rtol=0, atol=0)
 
 
 def test_switching_spectral_contracts_has_no_shared_cache_collision():
