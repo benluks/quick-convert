@@ -216,3 +216,41 @@ Previously extracted features can be reused for unchanged intervals. Features
 for a clipped ID must be regenerated if they already exist; excluding a segment
 does not delete any old feature file. Audits describe the annotation bounds,
 while actual decoding can still fail on damaged or inconsistent recordings.
+
+### Balance additive group summaries
+
+`assign_folds` retains its item-count policy by default. Supply one nonnegative
+balance vector per resolved group to approximately match additive totals across
+folds while keeping every group intact:
+
+```python
+assignments = assign_folds(
+    group_ids,
+    n_splits=5,
+    seed=115,
+    balance_vectors={
+        "reader-a": [20, 80, 100, 1],
+        "reader-b": [70, 30, 100, 1],
+        # One row for every group, e.g. [bin_1, bin_2, valid_frames, groups].
+    },
+    balance_weights=[0.5, 0.5, 1, 1],
+)
+```
+
+Columns are normalized by their per-fold global ideal; weights set their relative
+importance. Thus low-mass bins are not swamped by common values. Include counts,
+durations or other additive quantities as columns when they should be balanced.
+The generic assignment function does not define bins, targets or validity masks.
+Caller code owns those summaries. All vectors must have matching dimension and
+finite nonnegative entries, with exactly the input group keys. Zero-total and
+zero-weight columns are ignored; at least one weighted column needs positive mass.
+
+Seeded greedy placement is initialized against the legacy count assignment,
+then refined with up to five move/swap passes (32 swap candidates per group).
+The weighted squared relative-load objective cannot worsen from that count
+baseline; this does not guarantee improvement in every individual column or a
+CDF-distance metric. Every fold remains nonempty. Ordering input rows or mapping
+keys differently does not change the result, and caller vectors are not mutated.
+Indivisible groups can prevent exact balance; callers should audit actual fold
+loads and how many groups contribute to rare strata. `select_fold_rows` accepts
+the same `balance_vectors` and `balance_weights` for Hydra compositions.
