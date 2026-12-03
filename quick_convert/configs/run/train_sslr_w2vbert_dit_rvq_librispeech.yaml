@@ -1,0 +1,74 @@
+# @package _global_
+defaults:
+  - /global: default
+  - /pipeline: training
+  - /trainer: ssl_reconstruction
+  - /system/conversion@system: w2vbert_rvq_dit_cosyvoice
+  - /dataset@train_dataset: librispeech
+  - /dataset@val_dataset: librispeech
+  - /sampling@trainer.train_dataloader_kwargs: linear
+  - /sampling@trainer.val_dataloader_kwargs: validation
+  - /hardware: gpu_140gb
+  - _self_
+
+project_name: ssl_reconstruction
+exp_name: w2vbert_dit_rvq16_librispeech
+seed: 1234
+root: ${data_root}/librispeech/LibriSpeech
+alignment_root: data/alignments
+train_split: train-clean-100
+val_split: dev-clean
+
+train_dataset:
+  root: ${root}
+  splits: ["${train_split}"]
+  target_sr: 16000
+  load: [audio]
+  segmentation:
+    _target_: quick_convert.data.segmentation.CachedSegmentation
+    cache_dir: ${out_root}/cache/segmentation
+    policy:
+      _target_: quick_convert.data.segmentation.aligned.AlignmentAwareSegmentation
+      target_duration: 3.0
+      min_duration: 1.5
+      max_duration: 4.5
+      on_missing_alignment: drop
+      duration_cache: ${out_root}/cache/librispeech_train_durations.json
+      alignment_provider:
+        _target_: quick_convert.data.segmentation.alignments.ManifestAlignmentProvider
+        paths: ${alignment_root}/${train_split}.jsonl
+
+val_dataset:
+  root: ${root}
+  splits: ["${val_split}"]
+  target_sr: 16000
+  load: [audio]
+  segmentation:
+    _target_: quick_convert.data.segmentation.CachedSegmentation
+    cache_dir: ${out_root}/cache/segmentation
+    policy:
+      _target_: quick_convert.data.segmentation.aligned.AlignmentAwareSegmentation
+      target_duration: ${train_dataset.segmentation.policy.target_duration}
+      min_duration: ${train_dataset.segmentation.policy.min_duration}
+      max_duration: ${train_dataset.segmentation.policy.max_duration}
+      on_missing_alignment: drop
+      duration_cache: ${out_root}/cache/librispeech_val_durations.json
+      alignment_provider:
+        _target_: quick_convert.data.segmentation.alignments.ManifestAlignmentProvider
+        paths: ${alignment_root}/${val_split}.jsonl
+
+trainer:
+  module:
+    enable_grad_norm_logging: false
+    validation_media_samples: 8
+  train_dataloader_kwargs:
+    batch_size: 1024
+    sampling:
+      max_batch_seconds: ${hardware.train_audio_budget}
+  val_dataloader_kwargs:
+    sampling:
+      max_batch_seconds: ${hardware.val_audio_budget}
+  trainer_kwargs:
+    accelerator: gpu
+    devices: 1
+    precision: bf16-mixed

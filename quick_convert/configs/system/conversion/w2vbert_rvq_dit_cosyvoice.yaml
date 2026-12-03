@@ -1,0 +1,21 @@
+# @package system
+defaults:
+  - w2vbert_dit_cosyvoice
+  - /components/layers@encoder: ema_rvq
+  - _self_
+
+online_encoders:
+  speaker: null
+
+encoder:
+  input_dim: 1024
+  n_codebooks: 8
+  codebook_size: 16
+  codebook_dim: 16
+  quantizer_dropout: 0.0
+
+decoder:
+  flow:
+    decoder:
+      estimator:
+        spk_dim: null

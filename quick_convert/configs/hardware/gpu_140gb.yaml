@@ -1,0 +1,4 @@
+# Starting profile for speaker-free SSLR DiT, BF16, ~3-second segments.
+# Training benchmark-informed; validation not calibrated.
+train_audio_budget: 1024
+val_audio_budget: 1024
