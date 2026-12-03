@@ -167,3 +167,38 @@ def test_campp_run_config_includes_frame_speaker_and_no_xvector(backbone):
         assert cfg.system.decoder.flow.decoder.estimator.cond_dim == 513
         if backbone == "cmdiff":
             assert cfg.system.decoder.flow.decoder.estimator.in_channels == 673
+
+
+def test_native_filterbanks_match_kaldi_for_short_and_variable_prefixes():
+    import torch.nn.functional as F
+    from torchaudio.compliance.kaldi import fbank
+
+    from quick_convert.components.encoders.speaker._campplus_torch import campplus_filterbanks
+
+    waveforms = torch.randn(3, 3200, generator=torch.Generator().manual_seed(7))
+    lengths = torch.tensor([320, 1759, 3200])
+    waveforms = waveforms.masked_fill(torch.arange(3200) >= lengths[:, None], 0)
+    actual, frames = campplus_filterbanks(waveforms, lengths)
+    for row, length, values, n in zip(waveforms, lengths.tolist(), actual, frames.tolist(), strict=True):
+        prefix = F.pad(row[:length], (0, max(0, 400 - length)))
+        expected = fbank(prefix[None], num_mel_bins=80, dither=0, sample_frequency=16000)
+        expected = expected - expected.mean(dim=0)
+        assert n == len(expected)
+        torch.testing.assert_close(values[:n], expected, atol=1e-5, rtol=0)
+        assert not values[n:].count_nonzero()
+
+
+def test_native_prefix_resize_matches_individual_interpolation():
+    import torch.nn.functional as F
+
+    from quick_convert.components.encoders.speaker._campplus_torch import interpolate_prefixes
+
+    values = torch.randn(4, 17, 8, generator=torch.Generator().manual_seed(7))
+    inputs = torch.tensor([1, 7, 17, 3])
+    outputs = torch.tensor([3, 11, 5, 0])
+    result = interpolate_prefixes(values, inputs, outputs)
+    for source, actual, n, k in zip(values, result, inputs.tolist(), outputs.tolist(), strict=True):
+        if k:
+            expected = F.interpolate(source[:n].T[None], size=k, mode="linear", align_corners=False)[0].T
+            torch.testing.assert_close(actual[:k], expected, atol=2e-6, rtol=0)
+        assert not actual[k:].count_nonzero()
