@@ -13,7 +13,11 @@ def test_fixed_segmentation(tmp_path):
     row = MetadataSample("original", path, split="train", start=0.25, end=2.5)
     dataset = BaseDataset(rows=[row], load=["audio"], segmentation=FixedDurationSegmentation(1))
     assert [(r.start, r.end) for r in dataset.rows] == [(0.25, 1.25), (1.25, 2.25), (2.25, 2.5)]
-    assert len({r.utt_id for r in dataset.rows}) == 3
+    assert [r.utt_id for r in dataset.rows] == [
+        "original__000250-001250",
+        "original__001250-002250",
+        "original__002250-002500",
+    ]
     samples = [dataset[i] for i in range(len(dataset))]
     assert [s.waveform.shape[-1] for s in samples] == [16000, 16000, 4000]
     batch = dataset.collate_fn(samples)

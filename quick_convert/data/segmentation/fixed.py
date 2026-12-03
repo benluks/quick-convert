@@ -4,6 +4,7 @@ import math
 from dataclasses import replace
 
 from ..types import MetadataSample
+from .base import segment_id
 
 
 class FixedDurationSegmentation:
@@ -27,7 +28,7 @@ class FixedDurationSegmentation:
 
     def cache_identity(self):
         return {
-            "version": 1,
+            "version": 2,
             "duration": self.duration,
             "min_duration": self.min_duration,
             "drop_remainder": self.drop_remainder,
@@ -59,7 +60,7 @@ class FixedDurationSegmentation:
                 segments.append(
                     replace(
                         row,
-                        utt_id=f"{row.utt_id}__seg{index:06d}",
+                        utt_id=segment_id(row.utt_id, start + left, start + right),
                         start=start + left,
                         end=start + right,
                         parent_utt_id=row.parent_utt_id or row.utt_id,
