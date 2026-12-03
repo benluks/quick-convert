@@ -49,7 +49,7 @@ class CosyVoiceReference:
             raise ValueError("Reference feature and mel lengths are not aligned.")
 
 
-def reference_flow_loss(flow, features, lengths, mels, reference, speaker_embedding):
+def reference_flow_loss(flow, features, lengths, mels, reference, speaker_embedding, *, return_weight=False):
     """Train on compact reference+source sequences, scoring source frames only.
 
     This is the reference-prefix variant of the donor conditional flow-matching
@@ -97,4 +97,6 @@ def reference_flow_loss(flow, features, lengths, mels, reference, speaker_embedd
         spks = spks * keep[:, None]
         cond = cond * keep[:, None, None]
     prediction = cfm.estimator(y, mask, mu, t.flatten(), spks, cond, streaming=False)
-    return ((prediction - velocity).square() * loss_mask).sum() / (loss_mask.sum() * targets.shape[1])
+    weight = loss_mask.sum() * targets.shape[1]
+    loss = ((prediction - velocity).square() * loss_mask).sum() / weight
+    return (loss, weight) if return_weight else loss

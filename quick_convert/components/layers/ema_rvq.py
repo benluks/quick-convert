@@ -275,7 +275,10 @@ class EMAResidualVectorQuantizer(BaseResidualVectorQuantizer):
                 freeze_codebook=not self.training,
                 return_loss_breakdown=True,
             )
-            for name, value in loss_breakdown._asdict().items():
+            breakdown = loss_breakdown._asdict()
+            if not self.training and "commitment" in self.enabled_losses:
+                breakdown["commitment"] = (residual - quantized).square()[valid_mask].mean()
+            for name, value in breakdown.items():
                 enabled = name in self.enabled_losses or (name == "inplace_optimize" and self.log_inplace_optimize)
 
                 if not enabled:

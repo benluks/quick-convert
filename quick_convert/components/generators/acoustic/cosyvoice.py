@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 class CosyVoiceDecoderOutput:
     flow_state: torch.Tensor | None = None
     loss: torch.Tensor | None = None
+    loss_weight: torch.Tensor | None = None
 
 
 @dataclass(frozen=True)
@@ -439,23 +440,25 @@ class CosyVoiceSpectrogramGenerator(nn.Module):
                 prefix_h, prefix_lengths = (
                     (None, None) if prefix_content is None else self._encode_prefix_content(prefix_content)
                 )
-                return CosyVoiceDecoderOutput(
-                    loss=independent_prefix_loss(
-                        self.flow,
-                        self.stream_conditioning,
-                        h,
-                        spks,
-                        targets,
-                        mel_lengths,
-                        supplied,
-                        prefix_h=prefix_h,
-                        prefix_lengths=prefix_lengths,
-                    )
+                loss, weight = independent_prefix_loss(
+                    self.flow,
+                    self.stream_conditioning,
+                    h,
+                    spks,
+                    targets,
+                    mel_lengths,
+                    supplied,
+                    prefix_h=prefix_h,
+                    prefix_lengths=prefix_lengths,
+                    return_weight=True,
                 )
+                return CosyVoiceDecoderOutput(loss=loss, loss_weight=weight)
             conditions, loss_mask = self.stream_conditioning.training_conditions(supplied, mel_lengths, targets)
             h, spks = self._content_and_speaker(features, lengths, speaker_embedding, mel_lengths)
-            loss = stream_flow_loss(self.flow, h, spks, targets, mel_lengths, conditions, loss_mask)
-            return CosyVoiceDecoderOutput(loss=loss)
+            loss, weight = stream_flow_loss(
+                self.flow, h, spks, targets, mel_lengths, conditions, loss_mask, return_weight=True
+            )
+            return CosyVoiceDecoderOutput(loss=loss, loss_weight=weight)
 
         batch = {
             "speech_token": features,
@@ -466,10 +469,10 @@ class CosyVoiceSpectrogramGenerator(nn.Module):
         }
 
         if reference is not None:
-            loss = reference_flow_loss(
-                self.flow, features, lengths, target_mel.transpose(1, 2), reference, speaker_embedding
+            loss, weight = reference_flow_loss(
+                self.flow, features, lengths, target_mel.transpose(1, 2), reference, speaker_embedding, return_weight=True
             )
-            return CosyVoiceDecoderOutput(loss=loss)
+            return CosyVoiceDecoderOutput(loss=loss, loss_weight=weight)
 
         output = self.flow(
             batch=batch,
@@ -478,7 +481,7 @@ class CosyVoiceSpectrogramGenerator(nn.Module):
             # cond_strategy=self.cond_strategy,
         )
 
-        return CosyVoiceDecoderOutput(loss=output["loss"])
+        return CosyVoiceDecoderOutput(loss=output["loss"], loss_weight=output.get("loss_weight"))
 
     @torch.inference_mode()
     def forward(

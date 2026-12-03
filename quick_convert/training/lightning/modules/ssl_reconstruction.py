@@ -23,6 +23,7 @@ from quick_convert.systems.conversion import SSLReconstructionConversionSystem
 from quick_convert.utils.masking import make_padding_mask
 
 from ..logging.cosyvoice import cosyvoice_validation_media
+from ..logging.rvq import code_counts, code_metrics
 from ..modules.base import BaseTrainingModule
 from ..optim import Optimization
 
@@ -232,14 +233,17 @@ class SSLReconstructionTrainingModule(BaseTrainingModule):
                 log_dict[f"{stage}/rvq/{name}_loss"] = value
             for name, value in encoder_output.loss.weighted.items():
                 log_dict[f"{stage}/rvq/{name}_loss_weighted"] = value
-        self.log_dict(
-            log_dict,
-            on_step=(stage == "train"),
-            on_epoch=True,
-            prog_bar=(stage == "train"),
-            sync_dist=True,
-            batch_size=len(batch),
-        )
+        if stage == "val" and decoder_output.loss_weight is not None:
+            self._accumulate_validation(decoder_output, encoder_output, lengths)
+        else:
+            self.log_dict(
+                log_dict,
+                on_step=(stage == "train"),
+                on_epoch=True,
+                prog_bar=(stage == "train"),
+                sync_dist=True,
+                batch_size=len(batch),
+            )
 
         if stage == "train" and self.global_step % 1000 == 0:
             self._log_representation_state(encoder_output, lengths)
@@ -252,6 +256,51 @@ class SSLReconstructionTrainingModule(BaseTrainingModule):
             decoder_output=decoder_output,
             encoder_output=encoder_output,
         )
+
+    def on_validation_epoch_start(self):
+        super().on_validation_epoch_start()
+        self._validation_sums = {}
+        self._validation_counts = None
+
+    def _accumulate_validation(self, decoder_output, encoder_output, lengths):
+        def add(name, value, weight):
+            weight = weight.detach().double()
+            pair = torch.stack((value.detach().double() * weight, weight))
+            self._validation_sums[name] = self._validation_sums.get(name, torch.zeros_like(pair)) + pair
+
+        add("decoder/loss", decoder_output.loss, decoder_output.loss_weight)
+        if encoder_output is not None:
+            weight = lengths.sum()
+            add("rvq/loss", encoder_output.loss.loss, weight)
+            for name, value in encoder_output.loss.raw.items():
+                add(f"rvq/{name}_loss", value, weight)
+            for name, value in encoder_output.loss.weighted.items():
+                add(f"rvq/{name}_loss_weighted", value, weight)
+            counts = code_counts(
+                encoder_output.codes, lengths, self.encoder.n_codebooks, self.encoder.codebook_size
+            )
+            self._validation_counts = (
+                counts if self._validation_counts is None else self._validation_counts + counts
+            )
+
+    def on_validation_epoch_end(self):
+        super().on_validation_epoch_end()
+        distributed = torch.distributed.is_available() and torch.distributed.is_initialized()
+        metrics = {}
+        for name, pair in self._validation_sums.items():
+            if distributed:
+                torch.distributed.all_reduce(pair)
+            metrics[f"val/{name}"] = pair[0] / pair[1].clamp_min(1)
+        if "val/decoder/loss" in metrics:
+            metrics["val/loss"] = metrics["val/decoder/loss"] + metrics.get("val/rvq/loss", 0)
+        if self._validation_counts is not None:
+            if distributed:
+                torch.distributed.all_reduce(self._validation_counts)
+            for name, values in code_metrics(self._validation_counts).items():
+                for index, value in enumerate(values):
+                    metrics[f"val/rvq/codebook_{index}/{name}"] = value
+        if metrics:
+            self.log_dict(metrics, on_step=False, on_epoch=True, sync_dist=False)
 
     def _log_representation_state(self, encoder_output, lengths):
         if isinstance(self.feature_transform, LayerWeightedSum) and (
