@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from quick_convert.components.encoders.content.s3tokenizer import S3TokenizerContentEncoder
@@ -38,3 +39,24 @@ def test_s3_declares_continuous_and_discrete_representations():
     assert S3TokenizerContentEncoder.N_LAYERS == 12
     assert S3TokenizerContentEncoder.FEATURE_DIM == 1280
     assert S3TokenizerContentEncoder.BOTTLENECK_DIM == 8
+
+
+@pytest.mark.parametrize("valid_lengths", [(24000, 24000), (24021, 12959)])
+def test_batched_s3_mels_match_serial_fp32(valid_lengths):
+    backend = pytest.importorskip("s3tokenizer")
+    from quick_convert.components.features.mel.s3tokenizer import batched_s3_log_mel
+
+    generator = torch.Generator().manual_seed(7)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    waveforms = torch.randn(2, max(valid_lengths) + 381, generator=generator).to(device)
+    lengths = torch.tensor(valid_lengths, device=device)
+    with torch.autocast(device, dtype=torch.bfloat16):
+        actual, actual_lengths = batched_s3_log_mel(waveforms, lengths)
+
+    expected = [backend.log_mel_spectrogram(row[:length]) for row, length in zip(waveforms, valid_lengths, strict=True)]
+    assert actual.dtype == torch.float32
+    assert actual_lengths.tolist() == [mel.shape[-1] for mel in expected]
+    for mel, expected_mel in zip(actual, expected, strict=True):
+        frames = expected_mel.shape[-1]
+        torch.testing.assert_close(mel[:, :frames], expected_mel, rtol=0, atol=1e-6)
+        assert not mel[:, frames:].count_nonzero()

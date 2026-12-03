@@ -214,6 +214,11 @@ settings explicitly preserve the previous decoder architecture. See the
 layer-fusion and masked quantizer-usage diagnostics remain available at the
 training module's 1,000-step logging cadence.
 
+S3Tokenizer V3 uses batched FP32 mel extraction on CUDA by default.
+The encoder and quantizer continue to use the run's precision.
+Set `+system.online_encoders.content.batched_mels=false` to retain the serial
+frontend when exact compatibility with existing tokens matters.
+
 ### Reference and prefix conditioning
 
 `decoder.stream_conditioning` composes `StreamConditioning` with ordered named
