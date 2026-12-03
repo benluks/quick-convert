@@ -16,6 +16,7 @@ def test_alignment_segmentation(tmp_path, monkeypatch):
     rows = AlignmentAwareSegmentation(provider).build([MetadataSample("original", tmp_path / "audio.wav")])
     assert [(row.start, row.end) for row in rows] == [(0, 3), (3, 6)]
     assert all(row.parent_utt_id == "original" for row in rows)
+    assert [row.utt_id for row in rows] == ["original__000000-003000", "original__003000-006000"]
 
 
 def test_impossible_partition():

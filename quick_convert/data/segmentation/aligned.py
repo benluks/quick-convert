@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from ..durations import resolve_durations
 from .alignments import AlignmentProvider
+from .base import segment_id
 
 
 class AlignmentAwareSegmentation:
@@ -53,7 +54,7 @@ class AlignmentAwareSegmentation:
 
     def cache_identity(self):
         return {
-            "version": 1,
+            "version": 2,
             "alignment": self.alignment_provider.cache_identity(),
             "target_duration": self.target_duration,
             "min_duration": self.min_duration,
@@ -223,11 +224,13 @@ class AlignmentAwareSegmentation:
                 segments.append(
                     replace(
                         row,
-                        utt_id=f"{row.utt_id}__align_{left.hex()}_{right.hex()}",
+                        utt_id=segment_id(row.utt_id, left, right),
                         start=left,
                         end=right,
                         parent_utt_id=row.utt_id,
                     )
                 )
             self.discarded_utterances += int(retained == 0)
+        if len({row.utt_id for row in segments}) != len(segments):
+            raise ValueError("Segmentation produced duplicate utterance IDs.")
         return segments
