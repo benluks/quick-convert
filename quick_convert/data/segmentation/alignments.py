@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from quick_convert.provenance import fingerprint
+
 
 @dataclass(frozen=True)
 class WordAlignment:
@@ -53,6 +55,11 @@ class ManifestAlignmentProvider:
                     WordAlignment(str(w[word_field]), float(w[start_field]), float(w[end_field]))
                     for w in row[words_field]
                 )
+
+    def cache_identity(self):
+        return fingerprint(
+            {key: [[word.word, word.start, word.end] for word in words] for key, words in self.index.items()}
+        )
 
     def __getitem__(self, utt_id):
         return self.index[utt_id]

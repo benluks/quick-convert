@@ -51,6 +51,21 @@ class AlignmentAwareSegmentation:
         self.discarded_utterances = 0
         self.relaxed_utterances = 0
 
+    def cache_identity(self):
+        return {
+            "version": 1,
+            "alignment": self.alignment_provider.cache_identity(),
+            "target_duration": self.target_duration,
+            "min_duration": self.min_duration,
+            "max_duration": self.max_duration,
+            "pause_weight": self.pause_weight,
+            "on_infeasible": self.on_infeasible,
+            "on_missing_alignment": self.on_missing_alignment,
+            "gap_step": self.gap_step,
+            "flexible_gap_min": self.flexible_gap_min,
+            "gap_optimization": self.gap_optimization,
+        }
+
     def boundaries(self, length, words):
         """Find a grid partition, optionally refining cuts within selected gaps.
 

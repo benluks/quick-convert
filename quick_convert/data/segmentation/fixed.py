@@ -25,6 +25,14 @@ class FixedDurationSegmentation:
         self.drop_remainder = drop_remainder
         self.duration_cache = duration_cache
 
+    def cache_identity(self):
+        return {
+            "version": 1,
+            "duration": self.duration,
+            "min_duration": self.min_duration,
+            "drop_remainder": self.drop_remainder,
+        }
+
     def build(self, rows: list[MetadataSample]) -> list[MetadataSample]:
         if any(list(row.resources) for row in rows):
             raise ValueError("Segmentation of existing resources requires explicit resource slicing.")
