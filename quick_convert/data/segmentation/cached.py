@@ -42,8 +42,7 @@ class CachedSegmentation:
             "policy_type": f"{cls.__module__}.{cls.__qualname__}",
             "policy": self.policy.cache_identity(),
             "sources": [
-                [row.utt_id, row.start, row.end, duration]
-                for row, duration in zip(rows, durations, strict=True)
+                [row.utt_id, row.start, row.end, duration] for row, duration in zip(rows, durations, strict=True)
             ],
         }
         key = fingerprint(identity)
@@ -60,8 +59,7 @@ class CachedSegmentation:
                 "identity": identity,
                 "provenance": {"execution": execution_metadata()},
                 "segments": [
-                    [segment.parent_utt_id, segment.utt_id, segment.start, segment.end]
-                    for segment in segments
+                    [segment.parent_utt_id, segment.utt_id, segment.start, segment.end] for segment in segments
                 ],
                 "statistics": {
                     "recordings": len(rows),
@@ -79,8 +77,7 @@ class CachedSegmentation:
             temporary.replace(path)
         stats = payload["statistics"]
         self.violations = [
-            {**violation, "path": str(sources[violation["parent_utt_id"]].path)}
-            for violation in stats["violations"]
+            {**violation, "path": str(sources[violation["parent_utt_id"]].path)} for violation in stats["violations"]
         ]
         self.relaxed_utterances = stats["relaxed_utterances"]
         self.discarded_utterances = stats["discarded_utterances"]
