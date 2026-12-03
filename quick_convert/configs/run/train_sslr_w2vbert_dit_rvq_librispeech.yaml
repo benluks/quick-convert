@@ -8,6 +8,7 @@ defaults:
   - /dataset@val_dataset: librispeech
   - /sampling@trainer.train_dataloader_kwargs: linear
   - /sampling@trainer.val_dataloader_kwargs: validation
+  - /hardware: gpu_140gb
   - _self_
 
 project_name: ssl_reconstruction
@@ -63,10 +64,10 @@ trainer:
   train_dataloader_kwargs:
     batch_size: 1024
     sampling:
-      max_batch_seconds: 1024
+      max_batch_seconds: ${hardware.train_audio_budget}
   val_dataloader_kwargs:
     sampling:
-      max_batch_seconds: 1024
+      max_batch_seconds: ${hardware.val_audio_budget}
   trainer_kwargs:
     accelerator: gpu
     devices: 1
