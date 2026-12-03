@@ -4,7 +4,7 @@ import torch
 
 
 class LengthAwareBatchSampler(torch.utils.data.Sampler):
-    """Pool-sort indices and shuffle batches using an epoch-local RNG."""
+    """Pool-sort shuffled training indices or globally sort deterministic batches."""
 
     def __init__(
         self,
@@ -25,8 +25,8 @@ class LengthAwareBatchSampler(torch.utils.data.Sampler):
         self.lengths = tuple(float(x) for x in lengths)
         if any(not math.isfinite(x) or x <= 0 for x in self.lengths):
             raise ValueError("Lengths must be finite and positive.")
-        if batch_size < 1 or pool_size < batch_size or cost_power not in (1, 2):
-            raise ValueError("Require 1 <= batch_size <= pool_size and cost_power in (1, 2).")
+        if batch_size < 1 or pool_size < 1 or (shuffle and pool_size < batch_size) or cost_power not in (1, 2):
+            raise ValueError("Require positive batch/pool sizes, pool_size >= batch_size when shuffling, and cost_power in (1, 2).")
         budgets = {1: max_batch_seconds, 2: max_batch_attention_cost}
         if max_batch_cost is not None:
             if budgets[cost_power] is not None:
@@ -48,6 +48,8 @@ class LengthAwareBatchSampler(torch.utils.data.Sampler):
         self.drop_last = drop_last
         self.seed = seed
         self.epoch = 0
+        self._cached_epoch = None
+        self._cached_batches = ()
 
     @property
     def sampler(self):
@@ -57,16 +59,15 @@ class LengthAwareBatchSampler(torch.utils.data.Sampler):
     def set_epoch(self, epoch):
         self.epoch = epoch
 
-    def _batches(self):
+    def _build_batches(self):
         rng = torch.Generator().manual_seed(self.seed + self.epoch)
-        indices = (
-            torch.randperm(len(self.lengths), generator=rng).tolist()
-            if self.shuffle
-            else list(range(len(self.lengths)))
-        )
-        ordered = []
-        for start in range(0, len(indices), self.pool_size):
-            ordered.extend(sorted(indices[start : start + self.pool_size], key=self.lengths.__getitem__))
+        if self.shuffle:
+            indices = torch.randperm(len(self.lengths), generator=rng).tolist()
+            ordered = []
+            for start in range(0, len(indices), self.pool_size):
+                ordered.extend(sorted(indices[start : start + self.pool_size], key=self.lengths.__getitem__))
+        else:
+            ordered = sorted(range(len(self.lengths)), key=self.lengths.__getitem__)
         batches = []
         batch = []
         longest = 0.0
@@ -87,8 +88,15 @@ class LengthAwareBatchSampler(torch.utils.data.Sampler):
             batches = [batches[i] for i in torch.randperm(len(batches), generator=rng).tolist()]
         return batches
 
+    def _batches(self):
+        epoch = self.epoch if self.shuffle else 0
+        if self._cached_epoch != epoch:
+            self._cached_batches = tuple(tuple(batch) for batch in self._build_batches())
+            self._cached_epoch = epoch
+        return self._cached_batches
+
     def __iter__(self):
-        return iter(self._batches())
+        return (list(batch) for batch in self._batches())
 
     def __len__(self):
         return len(self._batches())
