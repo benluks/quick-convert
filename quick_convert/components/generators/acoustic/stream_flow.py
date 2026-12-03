@@ -25,7 +25,7 @@ def content_and_speaker(flow, features, lengths, speaker):
 
 
 def independent_prefix_loss(
-    flow, conditioning, h, spks, targets, lengths, streams, *, prefix_h=None, prefix_lengths=None
+    flow, conditioning, h, spks, targets, lengths, streams, *, prefix_h=None, prefix_lengths=None, return_weight=False
 ):
     """Prepend independent reference context while scoring the entire target."""
     from quick_convert.components.generators.acoustic.streams import ConditioningStream
@@ -52,7 +52,7 @@ def independent_prefix_loss(
         prefixes, total_lengths, targets, prefix_lengths=content_lengths
     )
     h = prepend(h) if prefix_h is None else _prepend_content(h, lengths, prefix_h, prefix_lengths)
-    return stream_flow_loss(flow, h, spks, targets, total_lengths, conditions, score)
+    return stream_flow_loss(flow, h, spks, targets, total_lengths, conditions, score, return_weight=return_weight)
 
 
 def _prepend_content(h, lengths, prefix_h, prefix_lengths):
@@ -65,7 +65,7 @@ def _prepend_content(h, lengths, prefix_h, prefix_lengths):
     )
 
 
-def stream_flow_loss(flow, h, spks, targets, lengths, conditions, loss_mask):
+def stream_flow_loss(flow, h, spks, targets, lengths, conditions, loss_mask, *, return_weight=False):
     """Score only the shared target span, keeping linguistic conditioning visible."""
     cfm = flow.decoder
     valid = make_padding_mask(lengths, max_length=targets.shape[1])[:, None]
@@ -82,7 +82,9 @@ def stream_flow_loss(flow, h, spks, targets, lengths, conditions, loss_mask):
         y, valid, h.transpose(1, 2), t.flatten(), spks, conditions.transpose(1, 2), streaming=False
     )
     score = (loss_mask & valid[:, 0])[:, None]
-    return ((prediction - velocity).square().masked_fill(~score, 0)).sum() / (score.sum() * target.shape[1])
+    weight = score.sum() * target.shape[1]
+    loss = ((prediction - velocity).square().masked_fill(~score, 0)).sum() / weight
+    return (loss, weight) if return_weight else loss
 
 
 @torch.inference_mode()

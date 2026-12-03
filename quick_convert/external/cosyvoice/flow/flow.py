@@ -116,7 +116,7 @@ class MaskedDiffWithXvec(torch.nn.Module):
         loss, _ = self.decoder.compute_loss(
             feat.transpose(1, 2).contiguous(), mask.unsqueeze(1), h.transpose(1, 2).contiguous(), embedding, cond=conds
         )
-        return {"loss": loss}
+        return {"loss": loss, "loss_weight": mask.sum() * feat.shape[-1]}
 
     @torch.inference_mode()
     def inference(
@@ -274,7 +274,7 @@ class CausalMaskedDiffWithXvec(torch.nn.Module):
             cond=conds,
             streaming=streaming,
         )
-        return {"loss": loss}
+        return {"loss": loss, "loss_weight": mask.sum() * feat.shape[-1]}
 
     @torch.inference_mode()
     def inference(
@@ -482,7 +482,7 @@ class CausalMaskedDiffWithDiT(torch.nn.Module):
             cond=conds,
             streaming=streaming,
         )
-        return {"loss": loss}
+        return {"loss": loss, "loss_weight": mask.sum() * feat.shape[-1]}
 
     @torch.inference_mode()
     def inference(
