@@ -24,6 +24,7 @@ from quick_convert.utils.masking import make_padding_mask
 
 from ..logging.cosyvoice import cosyvoice_validation_media
 from ..logging.rvq import code_counts, code_metrics
+from ..logging.selection import representative_indices
 from ..modules.base import BaseTrainingModule
 from ..optim import Optimization
 
@@ -57,6 +58,8 @@ class SSLReconstructionTrainingModule(BaseTrainingModule):
         reference_seconds: float | None = None,
         content_audio_resource: str | None = None,
         supervision: nn.Module | None = None,
+        validation_media_samples: int = 8,
+        validation_media_every_n_epochs: int = 1,
     ):
         super().__init__(optimization=optimization, enable_grad_norm_logging=enable_grad_norm_logging)
 
@@ -74,6 +77,12 @@ class SSLReconstructionTrainingModule(BaseTrainingModule):
             )
         self.system = system
         self.supervision = supervision
+        if validation_media_samples < 0 or validation_media_every_n_epochs < 1:
+            raise ValueError("Invalid validation media sample count or frequency.")
+        self.validation_media_samples = validation_media_samples
+        self.validation_media_every_n_epochs = validation_media_every_n_epochs
+        self._media_dataset = None
+        self._media_indices = []
         if reference_seconds is not None:
             if not math.isfinite(reference_seconds) or reference_seconds <= 0:
                 raise ValueError("reference_seconds must be finite and positive.")
@@ -297,6 +306,7 @@ class SSLReconstructionTrainingModule(BaseTrainingModule):
                     metrics[f"val/rvq/codebook_{index}/{name}"] = value
         if metrics:
             self.log_dict(metrics, on_step=False, on_epoch=True, sync_dist=False)
+        self._log_fixed_validation_media()
 
     def _log_representation_state(self, encoder_output, lengths):
         if isinstance(self.feature_transform, LayerWeightedSum) and (
@@ -338,14 +348,44 @@ class SSLReconstructionTrainingModule(BaseTrainingModule):
             metrics[f"{prefix}/max_usage"] = counts.max() / total
         self.log_dict(metrics, on_step=True, on_epoch=False, sync_dist=False)
 
-    def log_validation_output(self, batch, output, batch_idx):
-        if batch_idx != 0:
+    @torch.inference_mode()
+    def _log_fixed_validation_media(self):
+        if (
+            self.supervision is not None
+            or not self.validation_media_samples
+            or self.trainer.sanity_checking
+            or self.logger is None
+            or (self.current_epoch + 1) % self.validation_media_every_n_epochs
+        ):
             return
-        if self.supervision is not None:
+        loader = self.trainer.val_dataloaders
+        if isinstance(loader, (list, tuple)):
+            if len(loader) != 1:
+                return
+            loader = loader[0]
+        dataset = loader.dataset
+        if dataset is not self._media_dataset:
+            self._media_indices = representative_indices(dataset.rows, self.validation_media_samples)
+            self._media_dataset = dataset
+        if not self._media_indices:
             return
-
-        media = cosyvoice_validation_media(self.system, batch, output, reference_seconds=self.reference_seconds)
-        self.media_logger.log_reconstructed_audio(key="val/reconstruction", media=media, step=self.global_step)
+        # All ranks execute the same forward in case an encoder uses collectives.
+        batch = dataset.collate_fn([dataset[index] for index in self._media_indices])
+        batch = self.transfer_batch_to_device(batch, self.device, 0)
+        features, lengths, encoder_output = self._encode_content(self._content_resource(batch))
+        output = SSLReconstructionOutput(
+            features=features,
+            lengths=lengths,
+            speaker_embedding=self.system.speaker_condition(batch),
+            loss=features.new_zeros(()),
+            decoder_output=CosyVoiceDecoderOutput(),
+            encoder_output=encoder_output,
+        )
+        if self.trainer.is_global_zero:
+            media = cosyvoice_validation_media(self.system, batch, output, reference_seconds=self.reference_seconds)
+            self.media_logger.log_reconstructed_audio(
+                key="val/reconstruction", media=media, step=self.global_step, max_samples=self.validation_media_samples
+            )
 
     @torch.inference_mode()
     def inference(self, batch: AudioBatch, run_vocoder: bool = True, to_file: PathLike | None = None):
