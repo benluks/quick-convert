@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from quick_convert.dependencies import compose_dependency_plan
+
 
 def run_trial(command, directory):
     directory.mkdir(parents=True, exist_ok=False)
@@ -27,7 +29,8 @@ def calibrate(output, durations, budgets, overrides, *, warmup=10, measured=20, 
     if any(not math.isfinite(x) or x <= 0 for x in [*durations, *budgets]):
         raise ValueError("Durations and budgets must be finite and positive.")
     output = Path(output).resolve()
-    output.mkdir(parents=True, exist_ok=False)
+    if output.exists():
+        raise FileExistsError(output)
     results = []
     for duration in durations:
         for budget in budgets:
@@ -53,6 +56,12 @@ def calibrate(output, durations, budgets, overrides, *, warmup=10, measured=20, 
                 f"trainer.trainer_kwargs.callbacks.0.output={directory / 'throughput.json'}",
                 f"exp_name=calibration_{output.name}_{name}",
             ]
+            if not results:
+                plan = compose_dependency_plan(command[1], command[2:])
+                missing = plan.missing_extras()
+                if missing:
+                    raise RuntimeError(f"Missing extras: {', '.join(missing)}. Install with: {plan.uv_command}")
+                output.mkdir(parents=True, exist_ok=False)
             print(f"Trial {name}: {size * duration:g} audio seconds per batch", flush=True)
             result = run_trial_fn(command, directory)
             results.append(
