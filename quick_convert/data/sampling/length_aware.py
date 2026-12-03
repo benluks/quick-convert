@@ -26,7 +26,9 @@ class LengthAwareBatchSampler(torch.utils.data.Sampler):
         if any(not math.isfinite(x) or x <= 0 for x in self.lengths):
             raise ValueError("Lengths must be finite and positive.")
         if batch_size < 1 or pool_size < 1 or (shuffle and pool_size < batch_size) or cost_power not in (1, 2):
-            raise ValueError("Require positive batch/pool sizes, pool_size >= batch_size when shuffling, and cost_power in (1, 2).")
+            raise ValueError(
+                "Require positive batch/pool sizes, pool_size >= batch_size when shuffling, and cost_power in (1, 2)."
+            )
         budgets = {1: max_batch_seconds, 2: max_batch_attention_cost}
         if max_batch_cost is not None:
             if budgets[cost_power] is not None:
