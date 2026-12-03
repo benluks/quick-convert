@@ -248,3 +248,46 @@ def test_hybrid_budget():
 def test_invalid_hybrid_budget(options):
     with pytest.raises(ValueError):
         LengthAwareBatchSampler([20], 8, **options)
+
+
+def test_validation_global_order_and_cached_schedule(monkeypatch):
+    lengths = [4, 1, 3, 2, 1, 4, 2, 3, 1]
+    sampler = LengthAwareBatchSampler(
+        lengths, 4, pool_size=2, shuffle=False, max_batch_seconds=8, max_batch_attention_cost=24
+    )
+    count = len(sampler)
+    batches = list(sampler)
+    assert len(batches) == count
+    assert [i for batch in batches for i in batch] == sorted(range(len(lengths)), key=lengths.__getitem__)
+    for batch in batches:
+        longest = max(lengths[i] for i in batch)
+        assert len(batch) <= 4
+        assert len(batch) * longest <= 8
+        assert len(batch) * longest**2 <= 24
+
+    def unexpected():
+        pytest.fail("Validation schedule should not be rebuilt")
+
+    monkeypatch.setattr(sampler, "_build_batches", unexpected)
+    sampler.set_epoch(10)
+    assert len(sampler) == count
+    assert list(sampler) == batches
+    next(iter(sampler)).clear()
+    assert list(sampler) == batches
+
+
+def test_training_schedule_cached_per_epoch(monkeypatch):
+    sampler = LengthAwareBatchSampler(list(range(1, 65)), 4, pool_size=16)
+    build = sampler._build_batches
+    calls = []
+
+    def counted():
+        calls.append(sampler.epoch)
+        return build()
+
+    monkeypatch.setattr(sampler, "_build_batches", counted)
+    for epoch in range(3):
+        sampler.set_epoch(epoch)
+        assert len(sampler) == len(list(sampler))
+        assert list(sampler) == list(sampler)
+    assert calls == [0, 1, 2]
