@@ -276,12 +276,8 @@ class SSLReconstructionTrainingModule(BaseTrainingModule):
                 add(f"rvq/{name}_loss", value, weight)
             for name, value in encoder_output.loss.weighted.items():
                 add(f"rvq/{name}_loss_weighted", value, weight)
-            counts = code_counts(
-                encoder_output.codes, lengths, self.encoder.n_codebooks, self.encoder.codebook_size
-            )
-            self._validation_counts = (
-                counts if self._validation_counts is None else self._validation_counts + counts
-            )
+            counts = code_counts(encoder_output.codes, lengths, self.encoder.n_codebooks, self.encoder.codebook_size)
+            self._validation_counts = counts if self._validation_counts is None else self._validation_counts + counts
 
     def on_validation_epoch_end(self):
         super().on_validation_epoch_end()

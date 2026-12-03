@@ -470,7 +470,13 @@ class CosyVoiceSpectrogramGenerator(nn.Module):
 
         if reference is not None:
             loss, weight = reference_flow_loss(
-                self.flow, features, lengths, target_mel.transpose(1, 2), reference, speaker_embedding, return_weight=True
+                self.flow,
+                features,
+                lengths,
+                target_mel.transpose(1, 2),
+                reference,
+                speaker_embedding,
+                return_weight=True,
             )
             return CosyVoiceDecoderOutput(loss=loss, loss_weight=weight)
 

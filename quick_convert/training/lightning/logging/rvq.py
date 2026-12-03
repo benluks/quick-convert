@@ -18,7 +18,6 @@ def code_metrics(counts):
     probabilities = counts.double() / counts.sum(-1, keepdim=True).clamp_min(1)
     return {
         "utilization": (counts > 0).float().mean(-1),
-        "perplexity": (-(probabilities * probabilities.clamp_min(1e-30).log()).sum(-1)).exp()
-        * (counts.sum(-1) > 0),
+        "perplexity": (-(probabilities * probabilities.clamp_min(1e-30).log()).sum(-1)).exp() * (counts.sum(-1) > 0),
         "max_usage": probabilities.max(-1).values,
     }
