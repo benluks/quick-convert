@@ -10,6 +10,7 @@ from quick_convert.provenance import execution_metadata, fingerprint
 
 from ..durations import resolve_durations
 
+
 logger = logging.getLogger(__name__)
 
 
