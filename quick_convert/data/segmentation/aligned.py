@@ -52,7 +52,11 @@ class AlignmentAwareSegmentation:
         self.relaxed_utterances = 0
 
     def boundaries(self, length, words):
-        """Find the minimum-cost feasible partition using inter-word gaps."""
+        """Find a grid partition, optionally refining cuts within selected gaps.
+
+        Continuous mode minimizes duration error without the grid pause reward.
+        Refinement is local, not a guarantee of a globally optimal partition.
+        """
         cuts = [0.0]
         pauses = [0.0]
         intervals = [(0.0, 0.0)]

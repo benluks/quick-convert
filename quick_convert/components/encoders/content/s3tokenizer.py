@@ -6,7 +6,7 @@ from pathlib import Path
 import torch
 
 from quick_convert.components.encoders.content.base import ContentFeatures, DiscreteContentEncoder
-from quick_convert.components.features.mel.s3tokenizer import s3_log_mel
+from quick_convert.components.features.mel.s3tokenizer import batched_s3_log_mel, s3_log_mel
 from quick_convert.data.types import AudioBatch
 from quick_convert.utils.audio import load_audio
 
@@ -43,6 +43,8 @@ class S3TokenizerContentEncoder(DiscreteContentEncoder):
         device: str | None = None,
         download_root: str | None = None,
         max_length: int | None = None,
+        *,
+        batched_mels: bool = True,
     ) -> None:
         super().__init__(device=device)
         self.validate_representation(representation)
@@ -56,6 +58,7 @@ class S3TokenizerContentEncoder(DiscreteContentEncoder):
         self.layer = layer
         self.download_root = download_root
         self.max_length = max_length
+        self.batched_mels = batched_mels
 
         try:
             import s3tokenizer
@@ -142,18 +145,21 @@ class S3TokenizerContentEncoder(DiscreteContentEncoder):
         if torch.any(lengths > padded_length):
             raise ValueError("A waveform length exceeds the padded waveform size.")
 
-        mels = []
-        mel_lengths = []
-        for index in range(batch_size):
-            waveform = waveforms[index, : int(lengths[index])].to(self.device)
-            mel = s3_log_mel(waveform, backend=self._s3)
-            mels.append(mel)
-            mel_lengths.append(mel.shape[-1])
+        if self.batched_mels and self.device.type == "cuda" and bool(torch.all(lengths > 200)):
+            mel_batch, mel_lengths_tensor = batched_s3_log_mel(waveforms.to(self.device), lengths.to(self.device))
+        else:
+            mels = []
+            mel_lengths = []
+            for index in range(batch_size):
+                waveform = waveforms[index, : int(lengths[index])].to(self.device)
+                mel = s3_log_mel(waveform, backend=self._s3)
+                mels.append(mel)
+                mel_lengths.append(mel.shape[-1])
 
-        max_mel_length = max(mel_lengths)
-        padded_mels = [torch.nn.functional.pad(mel, (0, max_mel_length - mel.shape[-1])) for mel in mels]
-        mel_batch = torch.stack(padded_mels)
-        mel_lengths_tensor = torch.tensor(mel_lengths, dtype=torch.long, device=self.device)
+            max_mel_length = max(mel_lengths)
+            padded_mels = [torch.nn.functional.pad(mel, (0, max_mel_length - mel.shape[-1])) for mel in mels]
+            mel_batch = torch.stack(padded_mels)
+            mel_lengths_tensor = torch.tensor(mel_lengths, dtype=torch.long, device=self.device)
 
         hidden, output_lengths, layers = self._encode_with_layers(mel_batch, mel_lengths_tensor)
 

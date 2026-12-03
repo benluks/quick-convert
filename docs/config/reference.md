@@ -197,6 +197,13 @@ W2V-BERT reconstruction runs set dataset `target_sr` from the content encoder's
 resolves to `2`; noninteger, nonpositive and nonfinite rates are rejected.
 For other mel clocks, update the system wiring to the actual vocoder contract.
 
+W2V-BERT batches filterbank preprocessing by default for supported CUDA input.
+The encoder uses the Transformers processor for CPU inputs and unsupported
+processor settings. Set `+system.online_encoders.content.cuda_filterbank=false`
+to use the Transformers processor on CUDA.
+`+system.online_encoders.content.model_fp32=true` disables autocast for the
+W2V-BERT forward in mixed-precision runs with FP32 model weights.
+
 The CFM decoder uses the first-party `UpsampleConformerEncoder`, whose
 `upsample_factor` follows `token_mel_ratio`. Preset second-stack and lookahead
 settings explicitly preserve the previous decoder architecture. See the
@@ -206,6 +213,11 @@ settings explicitly preserve the previous decoder architecture. See the
 `trainer.module.enable_grad_norm_logging=false` disables gradient norms;
 layer-fusion and masked quantizer-usage diagnostics remain available at the
 training module's 1,000-step logging cadence.
+
+S3Tokenizer V3 uses batched FP32 mel extraction on CUDA by default.
+The encoder and quantizer continue to use the run's precision.
+Set `+system.online_encoders.content.batched_mels=false` to retain the serial
+frontend when exact compatibility with existing tokens matters.
 
 ### Reference and prefix conditioning
 

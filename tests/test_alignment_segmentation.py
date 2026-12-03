@@ -79,7 +79,7 @@ def test_flexible_gap_boundaries(words):
     with pytest.raises(ValueError, match="No word-boundary partition"):
         length = 4.0 if len(words) == 1 else 5.0
         AlignmentAwareSegmentation({}, gap_step=None, **options).boundaries(length, words)
-    cuts = AlignmentAwareSegmentation({}, **options).boundaries(4.0, words)
-    assert cuts[0] == 0.0 and cuts[-1] == 4.0
+    cuts = AlignmentAwareSegmentation({}, **options).boundaries(length, words)
+    assert cuts[0] == 0.0 and cuts[-1] == length
     assert all(0.75 <= b - a <= 2.25 for a, b in zip(cuts[:-1], cuts[1:], strict=True))
     assert all(not word.start < cut < word.end for word in words for cut in cuts)
