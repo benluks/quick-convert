@@ -221,6 +221,15 @@ frontend when exact compatibility with existing tokens matters.
 
 ### Reference and prefix conditioning
 
+CosyVoice CAMPPlus defaults to `backend=auto`, which uses PyTorch on CUDA and
+ONNX on other devices. The PyTorch backend adapts the CosyVoice CAMPlus ONNX
+checkpoint at load time and batches FP32 filterbanks and inference using each
+clip's valid length for context pooling, statistics and prefix alignment.
+To select a backend explicitly, set
+`+system.online_encoders.speaker.backend=onnx` for pooled embeddings or
+`+system.online_encoders.frame_speaker.backend=onnx` for prefix frames.
+Both settings also accept `torch`.
+
 `decoder.stream_conditioning` composes `StreamConditioning` with ordered named
 dimensions. Its packed width is the sum of those dimensions plus one
 availability channel per stream; the estimator's `cond_dim` must match.

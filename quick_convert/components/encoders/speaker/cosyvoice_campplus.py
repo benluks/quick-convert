@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import random
 from pathlib import Path
 
 import torch
@@ -35,11 +36,27 @@ class CosyVoiceCAMPPlusSpeakerEncoder(SpeakerEncoder):
         device: DeviceLike = None,
         output: str = "pooled",
         revision: str | None = None,
+        *,
+        backend: str = "auto",
     ):
         super().__init__(device=device, output=output)
         self.register_buffer(
             "_device_anchor", torch.empty(0, device=self.__dict__.pop("_initial_device")), persistent=False
         )
+        if backend not in {"auto", "onnx", "torch"}:
+            raise ValueError("CAMPPlus backend must be 'auto', 'onnx', or 'torch'.")
+        if backend == "auto":
+            backend = "torch" if self.device.type == "cuda" else "onnx"
+        self.backend = backend
+        if backend == "torch":
+            from huggingface_hub import hf_hub_download
+
+            from ._campplus_torch import TorchCAMPPlus
+
+            checkpoint = hf_hub_download(repo_id=repo_id, filename=filename, revision=revision)
+            with torch.random.fork_rng(devices=[]):
+                self.model = TorchCAMPPlus(checkpoint).to(self.device)
+            return
         if output == "frames":
             self._initialize_frames(repo_id, filename, revision)
             return
@@ -72,6 +89,10 @@ class CosyVoiceCAMPPlusSpeakerEncoder(SpeakerEncoder):
 
         if waveform.ndim != 2 or waveform.shape[0] != 1:
             raise ValueError(f"Expected waveform shape [T] or [1, T], got {tuple(waveform.shape)}")
+
+        if self.backend == "torch":
+            lengths = torch.tensor([waveform.shape[-1]], device=self.device)
+            return self._encode_native_pooled(waveform, lengths)
 
         # CosyVoice's ONNX extractor runs on CPU internally.
         embedding = self.model.inference(
@@ -119,25 +140,28 @@ class CosyVoiceCAMPPlusSpeakerEncoder(SpeakerEncoder):
         if any(sr != self.sample_rate for sr in samples.sample_rates):
             raise ValueError("CosyVoice CAMPPlus expects 16 kHz audio")
 
-        embeddings = []
+        if self.backend == "torch":
+            values = self._encode_native_pooled(samples.waveforms, samples.lengths)
+        else:
+            embeddings = []
 
-        for waveform, length in zip(
-            samples.waveforms,
-            samples.lengths,
-            strict=True,
-        ):
-            waveform = waveform[..., : int(length)]
+            for waveform, length in zip(
+                samples.waveforms,
+                samples.lengths,
+                strict=True,
+            ):
+                waveform = waveform[..., : int(length)]
 
-            embedding = self._encode_waveform(waveform)
-            embeddings.append(embedding)
+                embedding = self._encode_waveform(waveform)
+                embeddings.append(embedding)
 
-        values = self._batch_embeddings(
-            torch.stack(
-                embeddings,
-                dim=0,
-            ),
-            len(samples),
-        )
+            values = self._batch_embeddings(
+                torch.stack(
+                    embeddings,
+                    dim=0,
+                ),
+                len(samples),
+            )
 
         return SpeakerEmbedding(
             values=values,
@@ -145,6 +169,31 @@ class CosyVoiceCAMPPlusSpeakerEncoder(SpeakerEncoder):
             backend="campplus",
             model_name="cosyvoice3",
         )
+
+    def _encode_native_pooled(self, waveforms, lengths):
+        if waveforms.ndim != 2 or torch.any((lengths < 400) | (lengths > waveforms.shape[1])):
+            raise ValueError("CAMPPlus pooled mode requires at least 400 valid mono samples per clip.")
+        lengths = lengths.to(self.device)
+        waveforms = waveforms.to(self.device)
+        crop_length = 10 * self.sample_rate
+        if waveforms.shape[-1] > crop_length:
+            starts = torch.tensor(
+                [random.randint(0, length - crop_length) if length > crop_length else 0 for length in lengths.tolist()],
+                device=self.device,
+            )
+            time = torch.arange(crop_length, device=self.device)
+            waveforms = waveforms.gather(1, starts[:, None] + time)
+            lengths = lengths.clamp_max(crop_length)
+        return self._encode_native(waveforms, lengths, pooled=True)[0]
+
+    def _encode_native(self, waveforms, lengths, *, pooled):
+        from ._campplus_torch import campplus_filterbanks
+
+        waveforms = waveforms.to(self.device)[:, : int(lengths.max())]
+        time = torch.arange(waveforms.shape[-1], device=self.device)
+        waveforms = waveforms.masked_fill(time >= lengths[:, None], 0)
+        features, lengths = campplus_filterbanks(waveforms, lengths)
+        return self.model(features, lengths, pooled=pooled)
 
     def forward(
         self,
@@ -237,6 +286,20 @@ class CosyVoiceCAMPPlusSpeakerEncoder(SpeakerEncoder):
             raise ValueError("Prefix lengths must be int64 vectors with one entry per sample.")
         if not math.isfinite(frame_rate) or frame_rate <= 0 or torch.any(frame_lengths < 0):
             raise ValueError("Frame rate must be positive and finite; prefix lengths must be nonnegative.")
+        if self.backend == "torch":
+            from ._campplus_torch import interpolate_prefixes
+
+            output_lengths = frame_lengths.to(self.device)
+            samples = batch.lengths.to(self.device)
+            counts = ((output_lengths * self.sample_rate).to(torch.float64) / frame_rate).ceil().long()
+            if torch.any((samples < 0) | (samples > batch.waveforms.shape[-1]) | (counts > samples)):
+                raise ValueError("Requested CAMPPlus prefix exceeds valid waveform storage.")
+            if not torch.any(output_lengths):
+                values = torch.empty(len(batch), 0, self.FRAME_DIM, device=self.device)
+            else:
+                frames, lengths = self._encode_native(batch.waveforms, counts, pooled=False)
+                values = interpolate_prefixes(frames, lengths, output_lengths)
+            return ResolvedResource(values, output_lengths.clone())
         values = []
         for waveform, samples, frames in zip(
             batch.waveforms, batch.lengths.tolist(), frame_lengths.tolist(), strict=True
