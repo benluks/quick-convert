@@ -1,0 +1,5 @@
+# @package trainer.trainer_kwargs
+max_steps: 10000
+max_epochs: -1
+val_check_interval: 1000
+check_val_every_n_epoch: null
