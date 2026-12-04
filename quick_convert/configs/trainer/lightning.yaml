@@ -3,6 +3,7 @@ defaults:
   - optimizations@ddp: ddp
   - optimizations@compile: compile
   - _self_
+  - schedule: epoch
 
 _target_: quick_convert.training.lightning.trainer.LightningTrainer
 
@@ -27,9 +28,6 @@ val_dataloader_kwargs:
   persistent_workers: ${..train_dataloader_kwargs.persistent_workers}
 
 trainer_kwargs:
-  max_steps: -1
-  # for step-based validation
-  # val_check_interval: 1000
   accelerator: auto
   devices: auto
   precision: 32
@@ -37,7 +35,6 @@ trainer_kwargs:
   enable_checkpointing: true
   enable_progress_bar: true
   enable_model_summary: true
-  max_epochs: 10
 
   callbacks:
     - _target_: lightning.pytorch.callbacks.ModelCheckpoint
